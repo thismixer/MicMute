@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=MicMute
+Comment=System microphone and push-to-talk
+Comment[ru]=Микрофон и горячие клавиши
+Exec=micmute gui
+Icon=io.micmute.MicMute
+Terminal=false
+Categories=AudioVideo;Audio;Utility;
+Keywords=microphone;mute;ptt;
+Keywords[ru]=микрофон;звук;
+StartupNotify=true

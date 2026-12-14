@@ -1,0 +1,192 @@
+package engine
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+type fakeAudio struct {
+	current string
+	muted   map[string]bool
+	writes  int
+	fail    bool
+}
+
+func (a *fakeAudio) Default() (Device, error) {
+	if a.current == "" {
+		return Device{}, errors.New("нет входа")
+	}
+	return Device{ID: a.current, Muted: a.muted[a.current]}, nil
+}
+func (a *fakeAudio) Set(id string, muted bool) error {
+	a.writes++
+	if a.fail {
+		return errors.New("ошибка записи")
+	}
+	a.muted[id] = muted
+	return nil
+}
+func setup() (*Controller, *fakeAudio) {
+	a := &fakeAudio{"A", map[string]bool{"A": true, "B": false}, 0, false}
+	c := &Controller{Audio: a, State: State{Config: Defaults()}, Save: func(Config) error { return nil }}
+	return c, a
+}
+func event(t *testing.T, c *Controller, action string, ms int) {
+	t.Helper()
+	if err := c.Handle(Command{Action: action}, time.UnixMilli(int64(ms))); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestHoldAndRepeat(t *testing.T) {
+	c, a := setup()
+	event(t, c, "down", 0)
+	event(t, c, "down", 1)
+	if a.muted["A"] || !c.State.Holding || a.writes != 1 {
+		t.Fatal("press or autorepeat", c.State)
+	}
+	event(t, c, "up", 1000)
+	event(t, c, "up", 1001)
+	if !a.muted["A"] || c.State.Holding || a.writes != 2 {
+		t.Fatal("release")
+	}
+	event(t, c, "flip", 1002)
+	if a.muted["A"] {
+		t.Fatal("flip")
+	}
+	event(t, c, "down", 1003)
+	event(t, c, "up", 1203)
+	if !a.muted["A"] {
+		t.Fatal("release when initially live")
+	}
+}
+func TestDouble(t *testing.T) {
+	cases := []struct {
+		name              string
+		start             bool
+		up, gap, duration int
+		want              bool
+	}{
+		{"enable", true, 60, 90, 90, false}, {"disable", false, 30, 190, 75, true},
+		{"slow first", true, 400, 80, 40, true}, {"slow second", true, 40, 90, 425, true},
+		{"too far apart", true, 75, 341, 60, true}, {"boundary", true, 240, 340, 240, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, a := setup()
+			c.State.Config.Double = true
+			a.muted["A"] = tc.start
+			event(t, c, "down", 0)
+			event(t, c, "up", tc.up)
+			if !a.muted["A"] {
+				t.Fatal("single tap didn't mute")
+			}
+			event(t, c, "down", tc.up+tc.gap)
+			event(t, c, "up", tc.up+tc.gap+tc.duration)
+			if a.muted["A"] != tc.want || c.State.Holding {
+				t.Fatalf("got %+v", c.State)
+			}
+			event(t, c, "flip", 2000)
+			if a.muted["A"] != tc.want {
+				t.Fatal("separate toggle must be inactive")
+			}
+		})
+	}
+}
+func TestDeviceSwitchAndDisconnect(t *testing.T) {
+	for _, beforeRelease := range []bool{false, true} {
+		c, a := setup()
+		event(t, c, "down", 0)
+		a.current = "B"
+		if beforeRelease {
+			c.Tick(time.UnixMilli(90), true)
+		}
+		event(t, c, "up", 100)
+		if !a.muted["A"] || !a.muted["B"] || c.State.Holding {
+			t.Fatal("switched device left open")
+		}
+	}
+	c, a := setup()
+	event(t, c, "down", 0)
+	a.current = ""
+	c.Tick(time.UnixMilli(1000), true)
+	if !a.muted["A"] || c.State.Problem == "" || c.State.Holding {
+		t.Fatal("disconnect")
+	}
+}
+func TestRetryAndSafety(t *testing.T) {
+	c, a := setup()
+	event(t, c, "down", 0)
+	a.fail = true
+	if c.Handle(Command{Action: "up"}, time.UnixMilli(90)) == nil || c.State.Muted {
+		t.Fatal("false mute")
+	}
+	a.fail = false
+	c.Tick(time.UnixMilli(600), false)
+	if !a.muted["A"] {
+		t.Fatal("failed mute wasn't retried")
+	}
+	event(t, c, "down", 1000)
+	c.Tick(time.UnixMilli(1000).Add(HoldLimit), false)
+	if !a.muted["A"] || c.State.Holding {
+		t.Fatal("missing release")
+	}
+	event(t, c, "down", 130000)
+	event(t, c, "mute", 130010)
+	event(t, c, "up", 131000)
+	if !a.muted["A"] {
+		t.Fatal("explicit mute lost")
+	}
+	event(t, c, "down", 131100)
+	c.Stop()
+	if !a.muted["A"] {
+		t.Fatal("exit")
+	}
+}
+func TestRecordAndConflict(t *testing.T) {
+	c, a := setup()
+	c.Handle(Command{Action: "record", Key: "hold"}, time.UnixMilli(0))
+	event(t, c, "flip", 1)
+	event(t, c, "down", 2)
+	if a.writes != 0 {
+		t.Fatal("recording triggered mic")
+	}
+	c.Tick(time.UnixMilli(0).Add(RecordLimit), false)
+	if c.State.Recording != "" {
+		t.Fatal("stale recorder")
+	}
+	if c.Handle(Command{"bind", "toggle", "alt+ctrl+space"}, time.Time{}) == nil {
+		t.Fatal("duplicate key allowed")
+	}
+	c.Save = func(Config) error { return errors.New("read only") }
+	if c.Handle(Command{"bind", "hold", "F6"}, time.Time{}) == nil || c.State.Config != Defaults() {
+		t.Fatal("unsaved key applied")
+	}
+}
+func TestConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "MicMute", "config.json")
+	cfg, err := Load(path)
+	if err != nil || cfg != Defaults() {
+		t.Fatal(err, cfg)
+	}
+	cfg.Hold = "F8"
+	cfg.Double = true
+	if err = Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || got != cfg {
+		t.Fatal(err, got)
+	}
+	for _, bad := range []string{"", "Ctrl", "a+b", "F20", "Cmd+Super+M", "Alt++Space", "Alt+Alt+M", "Ctrl+Foo"} {
+		if _, err = Shortcut(bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	for in, want := range map[string]string{"option+ctrl+m": "Ctrl+Alt+M", "Cmd+Shift+F19": "Shift+Super+F19", "Space": "Space", "8": "8", "F": "F", "Ctrl+left": "Ctrl+Left"} {
+		if v, e := Shortcut(in); e != nil || v != want {
+			t.Fatal(in, v, e)
+		}
+	}
+}

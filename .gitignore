@@ -1,0 +1,10 @@
+build/
+.DS_Store
+/micmute
+.env
+.env.*
+*.pem
+*.p12
+*.pkg.tar.*
+*.zip
+*.tar.gz

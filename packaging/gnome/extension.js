@@ -1,0 +1,180 @@
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+
+const masks = {
+    Ctrl: Clutter.ModifierType.CONTROL_MASK, Shift: Clutter.ModifierType.SHIFT_MASK,
+    Alt: Clutter.ModifierType.MOD1_MASK, Super: Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK,
+};
+function accelerator(shortcut) {
+    const mods = shortcut.split('+');
+    const key = mods.pop();
+    const names = {Enter: 'Return', Space: 'space', Backspace: 'BackSpace'};
+    const keysym = names[key] ?? (key.length === 1 ? key.toLowerCase() : key);
+    return mods.map(m => '<' + (m === 'Ctrl' ? 'Control' : m) + '>').join('') + keysym;
+}
+
+export default class MicMute extends Extension {
+    enable() {
+        this._bindings = new Map();
+        this._button = new PanelMenu.Button(0.5, 'MicMute', false);
+        this._icon = new St.Icon({icon_name: 'microphone-sensitivity-muted-symbolic', style_class: 'system-status-icon'});
+        this._button.add_child(this._icon);
+        this._status = new PopupMenu.PopupMenuItem('MicMute', {reactive: false});
+        this._button.menu.addMenuItem(this._status);
+        this._toggle = this._button.menu.addAction('Переключить микрофон', () => this._send('toggle'));
+        this._button.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this._button.menu.addAction('Открыть MicMute…', () => {
+            try { Gio.Subprocess.new([this._binary, 'gui'], Gio.SubprocessFlags.NONE); }
+            catch (e) { Main.notifyError('MicMute', e.message); }
+        });
+        Main.panel.addToStatusArea(this.uuid, this._button, 0, 'right');
+        const userBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'micmute']);
+        this._binary = GLib.file_test(userBin, GLib.FileTest.IS_EXECUTABLE) ? userBin : 'micmute';
+        this._press = global.display.connect('accelerator-activated', (_d, id) => {
+            const key = this._bindings.get(id);
+            if (!key) return;
+            if (key.kind === 'hold') {
+                this._send('down');
+                this._watchModifiers(key.mods);
+            } else this._send('flip');
+        });
+        this._release = global.display.connect('accelerator-deactivated', (_d, id) => {
+            if (this._bindings.get(id)?.kind === 'hold') {
+                this._stopWatch();
+                this._send('up');
+            }
+        });
+        this._start();
+    }
+
+    _start() {
+        try {
+            this._proc = Gio.Subprocess.new([this._binary, 'panel'],
+                Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
+            this._out = this._proc.get_stdin_pipe();
+            const stream = new Gio.DataInputStream({base_stream: this._proc.get_stdout_pipe()});
+            this._read(stream, this._proc);
+        } catch (e) { this._fail(e.message); }
+    }
+
+    _read(stream, proc) {
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, null, (src, result) => {
+            if (this._proc !== proc) return;
+            try {
+                const [line] = src.read_line_finish_utf8(result);
+                if (line === null) {
+                    this._fail('Служба остановлена');
+                    return;
+                }
+                this._update(JSON.parse(line));
+                this._read(stream, proc);
+            } catch (e) { this._fail(e.message); }
+        });
+    }
+
+    _fail(reason) {
+        console.error('MicMute: ' + reason);
+        this._status.label.text = 'MicMute недоступен';
+        this._icon.icon_name = 'dialog-warning-symbolic';
+        this._toggle.setSensitive(false);
+        this._unbind();
+        this._close();
+        this._retry = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
+            this._retry = 0;
+            this._start();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _send(action, value = '') {
+        if (!this._out) return;
+        try {
+            const bytes = new TextEncoder().encode(JSON.stringify({action, value}) + '\n');
+            this._out.write_all(bytes, null);
+        } catch (e) { console.error('MicMute: ' + e.message); }
+    }
+
+    // Some compositors match release against the *current* modifiers.
+    // End the hold when a required modifier goes up before the main key.
+    _watchModifiers(mods) {
+        this._stopWatch();
+        if (!mods.length) return;
+        this._watch = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 35, () => {
+            const state = global.get_pointer()[2];
+            if (mods.every(m => state & masks[m])) return GLib.SOURCE_CONTINUE;
+            this._watch = 0;
+            this._send('up');
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+    _stopWatch() {
+        if (this._watch) GLib.Source.remove(this._watch);
+        this._watch = 0;
+    }
+    _unbind() {
+        this._stopWatch();
+        for (const id of this._bindings.keys()) {
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(id), Shell.ActionMode.NONE);
+            global.display.ungrab_accelerator(id);
+        }
+        this._bindings.clear();
+        this._registered = '';
+    }
+
+    _update(s) {
+        const status = s.problem ? 'Вход недоступен' : s.muted ? 'Микрофон выключен' : 'Микрофон включён';
+        this._icon.icon_name = s.problem ? 'dialog-warning-symbolic' :
+            s.muted ? 'microphone-sensitivity-muted-symbolic' : 'microphone-sensitivity-high-symbolic';
+        this._button.accessible_name = status;
+        this._status.label.text = status;
+        this._toggle.label.text = s.muted ? 'Включить микрофон' : 'Выключить микрофон';
+        this._toggle.setSensitive(!s.problem);
+        const signature = s.recording ? 'paused' : JSON.stringify(s.config);
+        if (this._registered === signature) return;
+        this._unbind();
+        this._registered = signature;
+        if (s.recording) return;
+        const failed = [];
+        for (const kind of (s.config.double ? ['hold'] : ['hold', 'toggle'])) {
+            const combo = s.config[kind];
+            const flags = Meta.KeyBindingFlags.IGNORE_AUTOREPEAT | Meta.KeyBindingFlags.TRIGGER_RELEASE;
+            const id = global.display.grab_accelerator(accelerator(combo), flags);
+            if (!id) {
+                failed.push(combo);
+                continue;
+            }
+            this._bindings.set(id, {kind, mods: combo.split('+').slice(0, -1)});
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(id),
+                Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW);
+        }
+        const warning = failed.length ? 'Не удалось назначить ' + failed.join(', ') + '. Выберите другие клавиши.' : '';
+        this._send('keyError', warning);
+        if (warning) Main.notifyError('MicMute', warning);
+    }
+
+    _close() {
+        const out = this._out;
+        this._out = null;
+        this._proc = null;
+        if (out) out.close_async(GLib.PRIORITY_DEFAULT, null, null);
+    }
+
+    disable() {
+        if (this._retry) GLib.Source.remove(this._retry);
+        this._retry = 0;
+        global.display.disconnect(this._press);
+        global.display.disconnect(this._release);
+        this._unbind();
+        this._close();
+        this._button.destroy();
+        this._button = null;
+    }
+}

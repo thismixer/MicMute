@@ -1,0 +1,36 @@
+name: micmute
+arch: amd64
+platform: linux
+version: "${VERSION}"
+release: "1"
+description: Microphone mute and push-to-talk with a GNOME Shell indicator and a CLI
+homepage: https://github.com/thismixer/MicMute
+license: MIT
+archlinux:
+  arch: x86_64
+  packager: thismixer <thismixer@users.noreply.github.com>
+depends:
+  - libpulse
+  - gjs
+  - gtk4
+  - webkitgtk-6.0
+suggests:
+  - "gnome-shell>=48: top bar indicator and global shortcuts"
+  - "pipewire-pulse: PulseAudio-compatible server for PipeWire"
+contents:
+  - src: build/MicMute-arch-x86_64/micmute
+    dst: /usr/bin/micmute
+    file_info:
+      mode: 0755
+  - src: packaging/arch/io.micmute.MicMute.desktop
+    dst: /usr/share/applications/io.micmute.MicMute.desktop
+  - src: packaging/micmute.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/io.micmute.MicMute.svg
+  - src: packaging/gnome/extension.js
+    dst: /usr/share/gnome-shell/extensions/micmute@io.micmute.desktop/extension.js
+  - src: packaging/gnome/metadata.json
+    dst: /usr/share/gnome-shell/extensions/micmute@io.micmute.desktop/metadata.json
+  - src: README.md
+    dst: /usr/share/doc/micmute/README.md
+  - src: LICENSE
+    dst: /usr/share/licenses/micmute/LICENSE

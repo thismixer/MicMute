@@ -1,0 +1,52 @@
+name: Check MicMute
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - run: make test macos
+      - run: |
+          codesign --verify --deep --strict build/MicMute.app
+          lipo -verify_arch x86_64 arm64 build/MicMute.app/Contents/MacOS/micmute
+          build/MicMute.app/Contents/MacOS/micmute version
+  arch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: make source
+      - name: Build with makepkg and check installed files on Arch
+        run: |
+          docker run --rm -v "$PWD/build:/input:ro" archlinux:base-devel bash -euc '
+            pacman -Syu --noconfirm --needed go nodejs libpulse gjs gtk4 webkitgtk-6.0
+            useradd --create-home builder
+            cd /home/builder
+            cp /input/aur/{PKGBUILD,.SRCINFO} /input/release/MicMute-*.tar.gz .
+            chown builder:builder PKGBUILD .SRCINFO *.tar.gz
+            runuser -u builder -- makepkg --printsrcinfo > generated
+            diff -u <(sort .SRCINFO) <(sort generated)
+            runuser -u builder -- makepkg --cleanbuild --clean --noconfirm
+            pacman -U --noconfirm ./micmute-*.pkg.tar.zst
+            pacman -Qk micmute
+            micmute version
+            test -f /usr/share/gnome-shell/extensions/micmute@io.micmute.desktop/extension.js
+          '
