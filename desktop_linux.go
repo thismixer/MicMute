@@ -15,6 +15,9 @@ import (
 	"time"
 )
 
+//go:embed ui/native.js
+var nativeScript string
+
 //go:embed ui/gtk.js
 var gtkScript string
 
@@ -142,6 +145,18 @@ func background() error {
 	return daemon()
 }
 
+// Ubuntu Noble can deny WebKit's sandbox at process startup. Use plain
+// GTK there and keep both the system and WebKit sandbox policies intact.
+func nativeByDefault(release string) bool {
+	for _, line := range strings.Split(release, "\n") {
+		key, value, _ := strings.Cut(line, "=")
+		if (key == "UBUNTU_CODENAME" || key == "VERSION_CODENAME") && strings.Trim(value, `" `) == "noble" {
+			return true
+		}
+	}
+	return false
+}
+
 func gui() error {
 	gnome := desktop.GNOME(os.Getenv)
 	var launchError string
@@ -152,7 +167,24 @@ func gui() error {
 			}
 		}
 	}
-	cmd := exec.Command("gjs", "-c", gtkScript)
+	release, _ := os.ReadFile("/etc/os-release")
+	mode := os.Getenv("MICMUTE_UI")
+	if mode != "gtk" && (mode == "webkit" || !nativeByDefault(string(release))) {
+		if err := runWindow(gnome, launchError, false); err == nil {
+			return nil
+		} else {
+			fmt.Fprintln(os.Stderr, "MicMute: запускаю окно GTK после ошибки WebKit:", err)
+		}
+	}
+	return runWindow(gnome, launchError, true)
+}
+
+func runWindow(gnome bool, launchError string, native bool) error {
+	script := fmt.Sprintf("const nativeMode=%t;\n", native)
+	if native {
+		script += nativeScript + "\n"
+	}
+	cmd := exec.Command("gjs", "-c", script+gtkScript)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -164,7 +196,7 @@ func gui() error {
 		return err
 	}
 	if err = cmd.Start(); err != nil {
-		return fmt.Errorf("установите gjs, gtk4 и webkitgtk-6.0: %w", err)
+		return fmt.Errorf("установите gjs и gtk4: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -187,7 +219,7 @@ func gui() error {
 	var view liveView
 	enc := json.NewEncoder(stdin)
 	var last response
-	var recording bool
+	var recording, fallback bool
 	defer func() {
 		if recording {
 			remote(message{Action: "cancel"})
@@ -200,10 +232,17 @@ func gui() error {
 		select {
 		case msg, ok := <-events:
 			if !ok {
-				return cmd.Wait()
+				err := cmd.Wait()
+				if fallback {
+					return fmt.Errorf("процесс WebKit остановлен")
+				}
+				return err
 			}
 			m = msg
 			switch m.Action {
+			case "fallback":
+				fallback = true
+				continue
 			case "load":
 				if err = enc.Encode(map[string]string{"html": document()}); err != nil {
 					return err

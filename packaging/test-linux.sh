@@ -62,7 +62,7 @@ micmute ptt up
 await_state '.muted'
 micmute gui &
 client=$!
-window=$(timeout 20 xdotool search --sync --onlyvisible --name MicMute | head -1)
+window=$(timeout 20 xdotool search --sync --onlyvisible --name 'MicMute .+' | head -1)
 # The title comes from the same JS render that paints the status in WebKit.
 python3 - "$window" <<'PYTHON'
 import subprocess as sp, sys, time
@@ -73,7 +73,7 @@ def expect(label, command=None):
     while time.monotonic()-start < (3 if command else 20):
         title=sp.check_output(["xdotool","getwindowname",sys.argv[1]]).decode().strip()
         if title=="MicMute — "+label:
-            print("WebKit:", label, round((time.monotonic()-start)*1000), "ms",flush=True)
+            print("Window:", label, round((time.monotonic()-start)*1000), "ms",flush=True)
             return
         time.sleep(.01)
     raise RuntimeError(f"Expected {label!r}, got {title!r}")

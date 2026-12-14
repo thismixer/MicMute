@@ -33,3 +33,12 @@ esac
 		t.Fatal("duplicate startup entry")
 	}
 }
+
+func TestNativeDefault(t *testing.T) {
+	if !nativeByDefault("ID=ubuntu\nVERSION_CODENAME=noble\n") || !nativeByDefault("UBUNTU_CODENAME=\"noble\"\n") {
+		t.Fatal("missing Ubuntu 24.04 fallback")
+	}
+	if nativeByDefault("ID=arch\n") || nativeByDefault("VERSION_CODENAME=resolute\n") {
+		t.Fatal("unexpected fallback")
+	}
+}
