@@ -56,6 +56,7 @@ func (p Pulse) Read(preferred string) (engine.Device, []engine.Input, error) {
 		Properties        map[string]any
 		Mute              *bool
 		Monitor           json.RawMessage `json:"monitor_of_sink"`
+		MonitorSource     json.RawMessage `json:"monitor_source"`
 	}
 	if err = json.Unmarshal([]byte(out), &devices); err != nil {
 		return current, nil, fmt.Errorf("pactl: %w", err)
@@ -64,8 +65,11 @@ func (p Pulse) Read(preferred string) (engine.Device, []engine.Input, error) {
 		if d.Name == "" || strings.HasSuffix(d.Name, ".monitor") {
 			continue
 		}
+		if len(d.Monitor) == 0 {
+			d.Monitor = d.MonitorSource
+		}
 		switch strings.Trim(string(d.Monitor), `"`) {
-		case "", "null", "n/a", "4294967295":
+		case "", "null", "(null)", "n/a", "4294967295":
 		default:
 			continue // loopback of an output, not a microphone
 		}

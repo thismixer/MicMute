@@ -36,7 +36,7 @@ func TestPulseSelectionAndReadback(t *testing.T) {
 		case "get-default-source":
 			return "built-in", nil
 		case "-f json list sources":
-			return `[{"name":"built-in","monitor_of_sink":null,"mute":false},{"name":"usb","monitor_of_sink":"n/a","description":"USB","mute":true},{"name":"out.monitor","mute":false},{"name":"loop","monitor_of_sink":0,"mute":false}]`, nil
+			return `[{"name":"built-in","monitor_of_sink":null,"mute":false},{"name":"usb","monitor_of_sink":"n/a","description":"USB","mute":true},{"name":"out.monitor","mute":false},{"name":"speaker-loopback","monitor_source":"speaker","mute":false},{"name":"loop","monitor_of_sink":0,"mute":false}]`, nil
 		case "set-source-mute usb 0":
 			return "", nil
 		case "get-source-mute usb":

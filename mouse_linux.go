@@ -102,7 +102,7 @@ func mouseHWDB(devices []pointer, event string, c engine.Config) (string, error)
 		if strings.HasSuffix(strings.ToLower(c.Hold), f) || (!c.Double && strings.HasSuffix(strings.ToLower(c.Toggle), f)) {
 			return "", fmt.Errorf("освободите %s в настройках MicMute", strings.ToUpper(f))
 		}
-		fmt.Fprintf(&out, " KEYBOARD_KEY_900%c=%s\n", n, f)
+		fmt.Fprintf(&out, " KEYBOARD_KEY_9000%c=%s\n", n, f)
 	}
 	return out.String(), nil
 }
