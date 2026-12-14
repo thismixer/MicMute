@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 var platformCommand func([]string) (bool, error)
 
@@ -27,6 +27,10 @@ func printHelp() {
   micmute gui                   Окно настроек и индикатор
   micmute tui                   Интерактивная панель в терминале
   micmute status [--json]       Текущий вход и состояние
+  micmute doctor                Проверить службу и нажатия
+  micmute devices               Доступные микрофоны
+  micmute device ID             Выбрать микрофон для MicMute
+  micmute device default        Следовать за системным входом
   micmute mute | unmute         Выключить или включить
   micmute toggle                Переключить
   micmute keys                  Показать горячие клавиши
@@ -43,11 +47,22 @@ func printHelp() {
   --json доступен для команд состояния и настроек.`)
 	if runtime.GOOS == "linux" {
 		fmt.Println(`
+  micmute mouse-map [eventN]    Правило для боковых кнопок в GNOME
   micmute enable-panel          Включить индикатор GNOME
   micmute daemon                Фоновая служба и значок в трее
   micmute ptt down|up|toggle    Нажатие и отпускание для композитора
   micmute bindings <тип>        hyprland, hyprland-legacy, sway, waybar
-  micmute waybar                Состояние микрофона для Waybar`)
+  micmute waybar                Состояние микрофона для Waybar
+
+  GNOME Wayland может отдавать боковые кнопки активному окну.
+  При необходимости назначьте Mouse4 или Mouse5 и выполните
+    micmute mouse-map > micmute.hwdb
+  Проверьте файл. Установка меняет действие этих кнопок на F13/F14
+  у всех мышей той же модели даже при закрытом MicMute.
+    sudo install -Dm644 micmute.hwdb /etc/udev/hwdb.d/90-micmute.hwdb
+    sudo systemd-hwdb update
+  Перезагрузитесь. Для отмены уберите файл 90-micmute.hwdb из
+  /etc/udev/hwdb.d, повторите sudo systemd-hwdb update и перезагрузитесь.`)
 	}
 }
 func combo(s string) string {
@@ -69,8 +84,15 @@ func parse(args []string) (message, error) {
 	}
 	m := message{Action: args[0]}
 	switch m.Action {
-	case "status", "toggle", "mute", "unmute", "keys", "reset", "gui", "tui", "help", "-h", "--help", "version", "--version", "panel", "background":
+	case "doctor", "devices", "status", "toggle", "mute", "unmute", "keys", "reset", "gui", "tui", "help", "-h", "--help", "version", "--version", "panel", "background":
 		if len(args) == 1 {
+			return m, nil
+		}
+	case "device":
+		if len(args) == 2 && args[1] != "" {
+			if args[1] != "default" {
+				m.Value = args[1]
+			}
 			return m, nil
 		}
 	case "bind":
@@ -133,6 +155,10 @@ func run() error {
 		fmt.Println("MicMute", version)
 		return nil
 	}
+	doctor := m.Action == "doctor"
+	if doctor {
+		m.Action = "status"
+	}
 	res, err := execute(m)
 	if err != nil {
 		return err
@@ -142,6 +168,10 @@ func run() error {
 			return err
 		}
 	}
+	if doctor && !asJSON {
+		printDoctor(res)
+		return nil
+	}
 	if res.Error != "" {
 		return fmt.Errorf("%s", res.Error)
 	}
@@ -149,6 +179,18 @@ func run() error {
 		return nil
 	}
 	switch m.Action {
+	case "devices":
+		for _, input := range res.Inputs {
+			mark := " "
+			if input.ID == res.Config.Input || (res.Config.Input == "" && input.Default) {
+				mark = "*"
+			}
+			label := plain(input.Name)
+			if input.Default {
+				label += " (системный)"
+			}
+			fmt.Printf("%s %s  %s\n", mark, label, paint("36", plain(input.ID)))
+		}
 	case "autostart":
 		if res.Autostart {
 			fmt.Println("Автозапуск включён")
@@ -177,4 +219,53 @@ func main() {
 		fmt.Fprintln(os.Stderr, paint("31;1", "MicMute")+"  "+err.Error())
 		os.Exit(1)
 	}
+}
+
+func printDoctor(r response) {
+	printKeys(r.Config)
+	fmt.Printf("  Нажатий с запуска службы    %d\n", r.ShortcutPresses)
+	backend := r.Backend
+	if !r.Online {
+		backend = "не запущена"
+		if runtime.GOOS == "linux" && strings.Contains(strings.ToLower(os.Getenv("XDG_CURRENT_DESKTOP")), "gnome") {
+			backend += " · micmute enable-panel"
+		} else {
+			backend += " · micmute gui"
+		}
+	} else if backend == "" {
+		backend = runtime.GOOS
+	}
+	fmt.Println("  Служба       ", plain(backend))
+	if r.KeyError != "" {
+		fmt.Println("  Клавиши      ", plain(r.KeyError))
+	}
+	if r.Recording != "" {
+		fmt.Println("  Запись сочетания активна")
+	}
+	if backend == "gnome" {
+		for _, n := range []string{"4", "5"} {
+			if (strings.HasSuffix(r.Config.Hold, "Mouse"+n) || (!r.Config.Double && strings.HasSuffix(r.Config.Toggle, "Mouse"+n))) && !strings.Contains(r.MouseMap, n) {
+				fmt.Printf("  Mouse%s · если клик пропадает в других окнах, см. micmute help (mouse-map)\n", n)
+			}
+		}
+	}
+	if r.MouseMap != "" {
+		fmt.Println("  Правило hwdb · кнопки", plain(r.MouseMap))
+	}
+	if r.Indicator != "" {
+		fmt.Println("  Лампочка     ", plain(r.Indicator))
+	}
+	if r.Problem != "" || r.Error != "" {
+		issue := r.Problem
+		if issue == "" {
+			issue = r.Error
+		}
+		fmt.Println("  Вход         ", plain(issue))
+		return
+	}
+	state := "включён"
+	if r.Muted {
+		state = "выключен"
+	}
+	fmt.Printf("  Вход          %s · %s\n", plain(r.Name), state)
 }

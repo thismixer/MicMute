@@ -14,11 +14,21 @@ type fakeAudio struct {
 	fail    bool
 }
 
-func (a *fakeAudio) Default() (Device, error) {
-	if a.current == "" {
-		return Device{}, errors.New("нет входа")
+func (a *fakeAudio) Read(preferred string) (Device, []Input, error) {
+	id := preferred
+	if id == "" {
+		id = a.current
 	}
-	return Device{ID: a.current, Muted: a.muted[a.current]}, nil
+	var inputs []Input
+	for _, name := range []string{"A", "B"} {
+		if _, ok := a.muted[name]; ok {
+			inputs = append(inputs, Input{ID: name, Name: name, Default: name == a.current})
+		}
+	}
+	if _, ok := a.muted[id]; !ok {
+		return Device{}, inputs, errors.New("нет входа")
+	}
+	return Device{ID: id, Muted: a.muted[id]}, inputs, nil
 }
 func (a *fakeAudio) Set(id string, muted bool) error {
 	a.writes++
@@ -234,5 +244,66 @@ func TestDoubleOffAfterRebind(t *testing.T) {
 	}
 	if cfg := c.State.Config; cfg.Double || cfg.Hold == cfg.Toggle {
 		t.Fatal(cfg)
+	}
+}
+
+func TestHotplugMuteFollowsDefaultWithoutOpeningAnotherMic(t *testing.T) {
+	c, a := setup()
+	event(t, c, "status", 0)
+	a.current = "B"
+	event(t, c, "status", 10)
+	if !a.muted["B"] || !c.State.Muted || a.writes != 1 {
+		t.Fatal("new default left live")
+	}
+	a.muted["B"] = false
+	event(t, c, "status", 20)
+	a.current = "A"
+	event(t, c, "status", 30)
+	if !a.muted["A"] || a.writes != 1 {
+		t.Fatal("external change overridden or another input opened")
+	}
+	a.current = ""
+	if c.Refresh() == nil {
+		t.Fatal("disconnect")
+	}
+	a.current = "B"
+	event(t, c, "status", 40)
+	if !a.muted["B"] {
+		t.Fatal("mute lost across unplug")
+	}
+}
+func TestPinAndReconnect(t *testing.T) {
+	c, a := setup()
+	choose := func(id string) error { return c.Handle(Command{Action: "device", Value: id}, time.Now()) }
+	if err := choose("B"); err != nil {
+		t.Fatal(err)
+	}
+	event(t, c, "flip", 0)
+	if !a.muted["B"] || !a.muted["A"] {
+		t.Fatal("wrong toggle target")
+	}
+	event(t, c, "down", 1)
+	if a.muted["B"] || !a.muted["A"] {
+		t.Fatal("wrong hold target")
+	}
+	event(t, c, "up", 2)
+	event(t, c, "reset", 3)
+	delete(a.muted, "B")
+	if c.Refresh() == nil || c.State.ID != "" || c.State.Config.Input != "B" {
+		t.Fatal("fell back to a different input")
+	}
+	if err := choose("missing"); err == nil || c.State.Config.Input != "B" {
+		t.Fatal("saved invalid choice")
+	}
+	if c.Handle(Command{Action: "flip"}, time.Now()) == nil || !a.muted["A"] {
+		t.Fatal("opened unrelated mic")
+	}
+	a.muted["B"] = false
+	event(t, c, "status", 20)
+	if !a.muted["B"] || c.State.ID != "B" {
+		t.Fatal("failed to restore mute")
+	}
+	if err := choose(""); err != nil || c.State.ID != "A" {
+		t.Fatal("follow default", err)
 	}
 }

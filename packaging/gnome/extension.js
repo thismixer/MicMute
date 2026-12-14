@@ -29,6 +29,20 @@ export default class MicMute extends Extension {
         this._button = new PanelMenu.Button(0.5, 'MicMute', false);
         this._icon = new St.Icon({icon_name: 'microphone-sensitivity-muted-symbolic', style_class: 'system-status-icon'});
         this._button.add_child(this._icon);
+        // Handle pointer clicks before PanelMenu.Button opens its menu.
+        // Leave keyboard navigation and touch activation to Shell.
+        this._button.connect('captured-event', (_button, event) => {
+            const type = event.type();
+            if (type !== Clutter.EventType.BUTTON_PRESS && type !== Clutter.EventType.BUTTON_RELEASE)
+                return Clutter.EVENT_PROPAGATE;
+            const button = event.get_button();
+            if (button !== 1 && button !== 3) return Clutter.EVENT_PROPAGATE;
+            if (type === Clutter.EventType.BUTTON_PRESS) {
+                if (button === 3 || !this._available) this._button.menu.toggle();
+                else this._send('toggle');
+            }
+            return Clutter.EVENT_STOP;
+        });
         this._status = new PopupMenu.PopupMenuItem('MicMute', {reactive: false});
         this._button.menu.addMenuItem(this._status);
         this._toggle = this._button.menu.addAction('Переключить микрофон', () => this._send('toggle'));
@@ -39,7 +53,8 @@ export default class MicMute extends Extension {
         });
         Main.panel.addToStatusArea(this.uuid, this._button, 0, 'right');
         const userBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'micmute']);
-        this._binary = GLib.file_test(userBin, GLib.FileTest.IS_EXECUTABLE) ? userBin : 'micmute';
+        this._binary = this.path?.startsWith('/usr/share/') && GLib.file_test('/usr/bin/micmute', GLib.FileTest.IS_EXECUTABLE)
+            ? '/usr/bin/micmute' : GLib.file_test(userBin, GLib.FileTest.IS_EXECUTABLE) ? userBin : 'micmute';
         this._press = global.display.connect('accelerator-activated', (_d, id) => {
             const key = this._bindings.get(id);
             if (!key) return;
@@ -86,6 +101,8 @@ export default class MicMute extends Extension {
     _fail(reason) {
         console.error('MicMute: ' + reason);
         this._status.label.text = 'MicMute недоступен';
+        this._available = false;
+        this._icon.style = 'color: #ffc573;';
         this._icon.icon_name = 'dialog-warning-symbolic';
         this._toggle.setSensitive(false);
         this._unbind();
@@ -102,7 +119,7 @@ export default class MicMute extends Extension {
         try {
             const bytes = new TextEncoder().encode(JSON.stringify({action, value}) + '\n');
             this._out.write_all(bytes, null);
-        } catch (e) { console.error('MicMute: ' + e.message); }
+        } catch (e) { this._fail(e.message); }
     }
 
     // Some compositors match release against the *current* modifiers.
@@ -136,7 +153,13 @@ export default class MicMute extends Extension {
             }
             return !!kind;
         }
-        if (this._mouseDown.has(button)) return true;
+        // Mouse buttons have no keyboard-style auto-repeat. A missing release
+        // (e.g. unplug or a Shell grab) must not swallow the next press.
+        if (this._mouseDown.get(button) === 'hold') {
+            this._stopWatch();
+            this._send('up');
+        }
+        this._mouseDown.delete(button);
         const state = event.get_state();
         const match = this._mouse.find(b => b.button === button &&
             Object.keys(masks).every(m => !!(state & masks[m]) === b.mods.includes(m)));
@@ -165,24 +188,29 @@ export default class MicMute extends Extension {
         const status = s.problem ? 'Вход недоступен' : s.muted ? 'Микрофон выключен' : 'Микрофон включён';
         this._icon.icon_name = s.problem ? 'dialog-warning-symbolic' :
             s.muted ? 'microphone-sensitivity-muted-symbolic' : 'microphone-sensitivity-high-symbolic';
+        this._available = !s.problem;
+        this._icon.style = 'color: ' + (s.problem ? '#ffc573' : s.muted ? '#ff9289' : '#7fe6cc') + ';';
         this._button.accessible_name = status;
-        this._status.label.text = status;
+        this._status.label.text = s.name ? status + ' · ' + s.name : status;
         this._toggle.label.text = s.muted ? 'Включить микрофон' : 'Выключить микрофон';
         this._toggle.setSensitive(!s.problem);
-        const signature = s.recording ? 'paused' : JSON.stringify(s.config);
+        const signature = s.recording ? 'paused' : JSON.stringify([s.config.hold, s.config.toggle, s.config.double, s.mouseMap]);
         if (this._registered === signature) return;
         this._unbind();
         this._registered = signature;
         if (s.recording) return;
         const failed = [];
         for (const kind of (s.config.double ? ['hold'] : ['hold', 'toggle'])) {
-            const combo = s.config[kind];
+            let combo = s.config[kind];
             const mods = combo.split('+');
             const main = mods.pop();
             if (/^Mouse[3-8]$/.test(main)) {
                 const n = Number(main[5]);
                 this._mouse.push({button: n === 3 ? 2 : n + 4, mods, kind});
-                continue;
+                // Optional per-model Linux HID mapping. Physical F13/F14
+                // keycodes survive XKB layouts that name them XF86Tools etc.
+                if (!s.mouseMap?.includes(String(n))) continue;
+                combo = [...mods, n === 4 ? '0xbf' : '0xc0'].join('+');
             }
             if (kind === 'hold' && !this._release) {
                 failed.push(combo + ' (удержание клавиши требует GNOME 47+)');

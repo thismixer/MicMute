@@ -25,6 +25,9 @@ micmute gui
 | `micmute gui` | Открыть настройки |
 | `micmute tui` | Открыть панель в терминале |
 | `micmute status` | Проверить состояние микрофона |
+| `micmute devices` | Показать входы и их ID |
+| `micmute device ID` | Выбрать вход. Для системного укажите `default` |
+| `micmute doctor` | Проверить горячие клавиши и состояние входа |
 | `micmute mute` | Выключить микрофон |
 | `micmute unmute` | Включить микрофон |
 | `micmute toggle` | Переключить микрофон |

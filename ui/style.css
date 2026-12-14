@@ -42,8 +42,13 @@ main {width:min(100%,560px);margin:auto;padding:0 30px 12px}
 .wave i {display:block;border-radius:3px;flex:1;background:var(--signal);opacity:var(--o);height:var(--h);transition:height .09s ease-out}
 body:not([data-mode=live]) .wave i {height:4px}
 h1 {font-size:26px;letter-spacing:-.8px;line-height:34px;font-weight:670;margin-top:3px}
-#device {color:var(--muted);font-size:14px;line-height:22px;height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
-.heading {display:flex;align-items:center;justify-content:space-between;margin:28px 2px 11px}
+#device {color:var(--muted);font:inherit;font-size:14px;height:30px;max-width:100%;
+ padding:2px 9px;border:1px solid transparent;border-radius:8px;
+ background:var(--canvas);text-overflow:ellipsis;margin-top:3px;cursor:pointer}
+#device:hover {background:var(--surface);color:var(--fg)}
+#device:focus-visible {outline:2px solid var(--mint)}
+#device option {background:var(--surface);color:var(--fg)}
+.heading {display:flex;align-items:center;justify-content:space-between;margin:20px 2px 11px}
 h2 {font-size:16px;letter-spacing:-.2px;font-weight:620}
 #reset {font-size:13px;font-weight:500;color:var(--mint);padding:3px 1px}
 #reset:hover {text-decoration:underline}

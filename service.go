@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"syscall"
 	"time"
@@ -149,7 +150,7 @@ func (s *service) listen(ctx context.Context) {
 				if runtime.GOOS != "linux" {
 					return
 				}
-			case "keys", "status", "snapshot", "mute", "unmute", "toggle", "show", "record", "cancel", "bind", "double", "reset", "autostart":
+			case "keys", "device", "devices", "status", "snapshot", "mute", "unmute", "toggle", "show", "record", "cancel", "bind", "double", "reset", "autostart":
 			default:
 				return
 			}
@@ -245,7 +246,7 @@ func (s *service) run() {
 				req.reply <- answer(c, err)
 			}
 		}
-		if force || old != c.State || err != nil {
+		if force || !reflect.DeepEqual(old, c.State) || err != nil {
 			r := answer(c, err)
 			s.updates.publish(r)
 			if s.render != nil {

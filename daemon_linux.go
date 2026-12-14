@@ -15,6 +15,9 @@ import (
 
 func init() { platformCommand = linuxCommand; sessionLogin = gnomeLogin }
 func linuxCommand(args []string) (bool, error) {
+	if len(args) > 0 && args[0] == "mouse-map" {
+		return true, printMouseMap(args[1:])
+	}
 	if len(args) == 1 {
 		switch args[0] {
 		case "enable-panel":
@@ -114,11 +117,11 @@ func daemon() error {
 			return
 		}
 		pause := r.Recording != "" && backend == "x11"
-		if last == r.Config && pause == paused {
+		if last == r.Config.Bindings() && pause == paused {
 			return
 		}
 		stop()
-		last, paused = r.Config, pause
+		last, paused = r.Config.Bindings(), pause
 		if pause {
 			return
 		}

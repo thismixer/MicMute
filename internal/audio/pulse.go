@@ -42,43 +42,84 @@ func (p Pulse) run(args ...string) (string, error) {
 	}
 	return pactl(args...)
 }
-func (p Pulse) Default() (engine.Device, error) {
-	var empty engine.Device
-	name, err := p.run("get-default-source")
-	if err != nil {
-		return empty, err
-	}
-	if name == "" || strings.HasSuffix(name, ".monitor") {
-		return empty, errors.New("выберите микрофон в настройках звука")
-	}
+func (p Pulse) Read(preferred string) (engine.Device, []engine.Input, error) {
+	var current engine.Device
+	var inputs []engine.Input
+	name, defaultErr := p.run("get-default-source")
 	out, err := p.run("-f", "json", "list", "sources")
 	if err != nil {
-		return empty, err
+		return current, nil, err
 	}
 	var devices []struct {
 		Name, Description string
-		Mute              bool
+		Index             json.RawMessage
+		Properties        map[string]any
+		Mute              *bool
+		Monitor           json.RawMessage `json:"monitor_of_sink"`
 	}
 	if err = json.Unmarshal([]byte(out), &devices); err != nil {
-		return empty, fmt.Errorf("pactl: %w", err)
+		return current, nil, fmt.Errorf("pactl: %w", err)
 	}
 	for _, d := range devices {
-		if d.Name == name {
-			if d.Description == "" {
-				d.Description = d.Name
+		if d.Name == "" || strings.HasSuffix(d.Name, ".monitor") {
+			continue
+		}
+		switch strings.Trim(string(d.Monitor), `"`) {
+		case "", "null", "n/a", "4294967295":
+		default:
+			continue // loopback of an output, not a microphone
+		}
+		if d.Description == "" {
+			d.Description = d.Name
+		}
+		inputs = append(inputs, engine.Input{ID: d.Name, Name: d.Description, Default: d.Name == name})
+		if d.Name == preferred || (preferred == "" && d.Name == name) {
+			if d.Mute != nil {
+				current = engine.Device{ID: d.Name, Name: d.Description, Muted: *d.Mute, Instance: string(d.Index)}
+				for _, key := range []string{"api.alsa.card", "alsa.card"} {
+					if v, ok := d.Properties[key]; ok {
+						current.Card = fmt.Sprint(v)
+						break
+					}
+				}
 			}
-			return engine.Device{ID: name, Name: d.Description, Muted: d.Mute}, nil
 		}
 	}
-	return empty, errors.New("вход по умолчанию недоступен")
-}
-func (p Pulse) Set(id string, muted bool) error {
-	val := "0"
-	if muted {
-		val = "1"
+	if current.ID != "" {
+		return current, inputs, nil
 	}
-	_, err := p.run("set-source-mute", id, val)
-	return err
+	if preferred != "" {
+		return current, inputs, errors.New("выбранный микрофон недоступен. Подключите его или выберите другой вход")
+	}
+	if defaultErr != nil {
+		return current, inputs, defaultErr
+	}
+	return current, inputs, errors.New("выберите микрофон в MicMute или настройках звука")
+}
+
+func (p Pulse) Set(id string, muted bool) error {
+	val, want := "0", "Mute: no"
+	if muted {
+		val, want = "1", "Mute: yes"
+	}
+	if _, err := p.run("set-source-mute", id, val); err != nil {
+		return err
+	}
+	// Some servers accept the command before the node reports its new state.
+	// Verify the same source, even if the default changed during the write.
+	for i := 0; i < 4; i++ {
+		actual, err := p.run("get-source-mute", id)
+		if err != nil {
+			return err
+		}
+		if actual == want {
+			return nil
+		}
+		if i < 3 {
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	return errors.New("аудиосервер не подтвердил переключение микрофона")
 }
 func Subscribe(ctx context.Context, changed chan<- struct{}) {
 	notify := func() {
@@ -99,7 +140,7 @@ func Subscribe(ctx context.Context, changed chan<- struct{}) {
 			lines := bufio.NewScanner(pipe)
 			for lines.Scan() {
 				line := lines.Text()
-				if strings.Contains(line, " on source ") || strings.Contains(line, " on server ") {
+				if strings.Contains(line, " on source ") || strings.Contains(line, " on server ") || strings.Contains(line, " on card ") {
 					notify()
 				}
 			}

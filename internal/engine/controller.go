@@ -8,12 +8,22 @@ import (
 
 // All transitions, including those from the CLI, run on one event loop.
 type Device struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Muted bool   `json:"muted"`
+	Card     string `json:"-"`
+	Instance string `json:"-"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Muted    bool   `json:"muted"`
+}
+
+// Input.ID is the persistent selector (Pulse source name or Core Audio UID).
+// Device.ID is the live handle used to release the exact input opened on press.
+type Input struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Default bool   `json:"default"`
 }
 type Audio interface {
-	Default() (Device, error)
+	Read(preferred string) (Device, []Input, error)
 	Set(id string, muted bool) error
 }
 type Command struct {
@@ -23,17 +33,21 @@ type Command struct {
 }
 type State struct {
 	Device
-	Config      Config `json:"config"`
-	Problem     string `json:"problem,omitempty"`
-	KeyError    string `json:"keyError,omitempty"`
-	Holding     bool   `json:"holding"`
-	Recording   string `json:"recording,omitempty"`
-	Autostart   bool   `json:"autostart"`
-	Online      bool   `json:"online"`
-	Backend     string `json:"backend,omitempty"`
-	BoundHold   string `json:"boundHold,omitempty"`
-	BoundToggle string `json:"boundToggle,omitempty"`
-	Platform    string `json:"platform"`
+	Indicator       string  `json:"indicator,omitempty"`
+	Inputs          []Input `json:"inputs,omitempty"`
+	Config          Config  `json:"config"`
+	Problem         string  `json:"problem,omitempty"`
+	KeyError        string  `json:"keyError,omitempty"`
+	Holding         bool    `json:"holding"`
+	Recording       string  `json:"recording,omitempty"`
+	Autostart       bool    `json:"autostart"`
+	Online          bool    `json:"online"`
+	Backend         string  `json:"backend,omitempty"`
+	BoundHold       string  `json:"boundHold,omitempty"`
+	BoundToggle     string  `json:"boundToggle,omitempty"`
+	MouseMap        string  `json:"mouseMap,omitempty"`
+	ShortcutPresses uint64  `json:"shortcutPresses"`
+	Platform        string  `json:"platform"`
 }
 
 const (
@@ -52,26 +66,54 @@ type Controller struct {
 	startMuted, down, second bool
 	target, tapID            string
 	pending                  map[string]int
+	muteOnReconnect          bool
+	indicatorDirty           bool
 }
 
 func (c *Controller) Refresh() error {
-	d, err := c.Audio.Default()
+	previous := c.State.Device
+	defer func() {
+		d := c.State.Device
+		if d.ID == "" {
+			c.State.Indicator = ""
+		} else if c.indicatorDirty || previous != d || c.State.Indicator == "" {
+			if led, ok := c.Audio.(interface{ Indicator(Device, bool) string }); ok {
+				c.State.Indicator = led.Indicator(d, c.State.Online || c.indicatorDirty)
+			}
+		}
+		c.indicatorDirty = false
+	}()
+	d, inputs, err := c.Audio.Read(c.State.Config.Input)
+	c.State.Inputs = inputs
 	if err != nil {
+		c.muteOnReconnect = c.muteOnReconnect || previous.Muted || c.State.Holding
 		c.State.Device = Device{}
 		c.State.Problem = err.Error()
 	} else {
+		// Carry silence across a route change, including a period with no input.
+		// Never enable a newly connected microphone or fight an external change
+		// on the same live device.
+		carry := c.muteOnReconnect || ((previous.ID != d.ID || previous.Instance != d.Instance) && previous.Muted)
+		c.muteOnReconnect = false
 		c.State.Device = d
 		c.State.Problem = ""
+		if carry && !d.Muted && !c.State.Holding {
+			if e := c.write(d.ID, true); e != nil {
+				return e
+			}
+			c.State.Muted = true // both backends verify the write
+		}
 	}
 	// A device may change between the press and any subsequent read,
 	// including an explicit status request before the next audio event.
 	if c.State.Holding {
-		if err != nil || c.target != d.ID {
+		if err != nil || c.target != d.ID || previous.Instance != d.Instance {
 			return errors.Join(err, c.Stop())
 		}
 		if d.Muted {
 			// An external mute cancels both the temporary hold and a pending double tap.
 			c.State.Holding = false
+			c.down = false
 			c.target = ""
 			c.tap = time.Time{}
 		}
@@ -89,6 +131,7 @@ func (c *Controller) write(id string, mute bool) error {
 		}
 		c.pending[id] = 5
 	} else if err == nil {
+		c.indicatorDirty = true
 		delete(c.pending, id)
 	}
 	return err
@@ -104,6 +147,7 @@ func (c *Controller) closeHold() error {
 	c.target = ""
 	err := c.write(old, true)
 	if refreshErr := c.Refresh(); refreshErr != nil {
+		c.muteOnReconnect = true
 		return errors.Join(err, refreshErr)
 	}
 	if c.State.ID != old {
@@ -167,6 +211,14 @@ func (c *Controller) configure(msg Command) error {
 	switch msg.Action {
 	case "reset":
 		cfg = Defaults()
+		cfg.Input = c.State.Config.Input
+	case "device":
+		cfg.Input = msg.Value
+		if cfg.Input != "" {
+			if _, _, err := c.Audio.Read(cfg.Input); err != nil {
+				return err
+			}
+		}
 	case "double":
 		if msg.Value != "on" && msg.Value != "off" {
 			return errors.New("используйте on или off")
@@ -198,11 +250,14 @@ func (c *Controller) configure(msg Command) error {
 	if err = c.Save(cfg); err != nil {
 		return err
 	}
-	if cfg != c.State.Config {
+	if cfg.Bindings() != c.State.Config.Bindings() {
 		c.State.BoundHold, c.State.BoundToggle = "", ""
 		c.State.KeyError = ""
 	}
 	c.State.Config = cfg
+	if msg.Action == "device" {
+		return c.Refresh()
+	}
 	return nil
 }
 
@@ -222,10 +277,16 @@ func (c *Controller) Handle(m Command, now time.Time) error {
 	case "cancel":
 		s.Recording = ""
 		return nil
-	case "bind", "double", "reset":
+	case "bind", "double", "reset", "device":
 		return c.configure(m)
 	case "keys", "show":
 		return nil
+	case "devices":
+		err := c.Refresh()
+		if len(s.Inputs) > 0 {
+			return nil
+		}
+		return err
 	case "status":
 		return c.Refresh()
 	case "bound":
@@ -268,6 +329,7 @@ func (c *Controller) Handle(m Command, now time.Time) error {
 		}
 		return err
 	case "down":
+		s.ShortcutPresses++
 		if c.down || s.Recording != "" {
 			return nil
 		}
@@ -289,6 +351,7 @@ func (c *Controller) Handle(m Command, now time.Time) error {
 		}
 		return c.Refresh()
 	case "flip":
+		s.ShortcutPresses++
 		if s.Recording != "" || s.Config.Double {
 			return nil
 		}

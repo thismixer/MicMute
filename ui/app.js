@@ -31,6 +31,27 @@ function buttons(id,combo,twice){
   holder.append(cap);
  }
 }
+function drawInputs(){
+ const select=byId('device'), inputs=last.inputs||[], chosen=last.config.input||'';
+ const signature=JSON.stringify([inputs,chosen,last.name]);
+ if(select.signature!==signature){
+  select.signature=signature;
+  select.replaceChildren();
+  const add=(id,name)=>{
+   const option=document.createElement('option');
+   option.value=id;
+   option.textContent=name;
+   select.append(option);
+  };
+  const system=inputs.find(item=>item.default)?.name||(!chosen && last.name);
+  add('',system?'Авто · '+system:'Системный микрофон');
+  for(const item of inputs)add(item.id,item.name);
+  if(chosen&&!inputs.some(item=>item.id===chosen))add(chosen,'Выбранный микрофон отключён');
+ }
+ select.value=chosen;
+ select.disabled=!!recording||(!inputs.length&&!chosen);
+ select.title='Управлять этим входом в MicMute. Системный выбор не изменится.';
+}
 function draw(){
  if(!last)return;
  const {problem,muted,holding,config,platform,online,keyError,autostart,backend}=last;
@@ -41,7 +62,7 @@ function draw(){
  if(platform==='linux'){
   document.title='MicMute — '+(problem?'Нет входа':muted?'Выключен':holding?'Можно говорить':'Включён');
  }
- byId('device').textContent=last.name||'Системный микрофон';
+ drawInputs();
  const power=byId('power');
  power.disabled=!!problem;
  power.title=muted?'Включить микрофон':'Выключить микрофон';
@@ -58,10 +79,15 @@ function draw(){
   hyprland:'Сохраните вывод micmute bindings hyprland в конфигурацию Hyprland.',
   sway:'Добавьте вывод micmute bindings sway в конфигурацию Sway.',
   manual:'Настройте команды micmute ptt down и micmute ptt up в окружении.',
-  gnome:online?'Расширение GNOME запускает MicMute при входе. Если его выключить, значок и горячие клавиши отключатся.':'Включите автозапуск, чтобы показать микрофон на панели GNOME и использовать горячие клавиши.',
+  gnome:online?'Расширение GNOME запускает MicMute при входе. Если его выключить, значок и горячие клавиши отключатся.':'Горячие клавиши отключены. Включите «Автозапуск и значок на панели GNOME».',
   portal:[last.boundHold,last.boundToggle].filter(Boolean).join(' · ')
  };
- const warning=notice||problem||keyError;
+ const needsMap=[config.hold,config.double?'':config.toggle].some(key=>{
+  const n=key.match(/Mouse([45])$/)?.[1];
+  return n&&!last.mouseMap?.includes(n);
+ });
+ if(backend==='gnome'&&online&&needsMap)help.gnome='Если боковая кнопка не работает поверх других окон, выполните micmute mouse-map. Подробности в micmute help.';
+ const warning=notice||problem||keyError||(!online && backend==='gnome' && help.gnome);
  const hint=byId('hint');
  hint.classList.toggle('alert',!!warning && !recording);
  hint.textContent=recording?'Нажмите клавишу, колёсико или боковую кнопку мыши. Esc отменит запись.':warning||help[last.backend]||
@@ -97,6 +123,10 @@ for(const id of ['hold','toggle']){
   draw();
  };
 }
+byId('device').onchange=()=>{
+ notice='';
+ send('device','',byId('device').value);
+};
 byId('autostart').onclick=()=>{
  if(!last||recording)return;
  notice='';

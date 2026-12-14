@@ -33,7 +33,14 @@ function createNative(win, send) {
         return widget;
     }
     const state = label('state', {label: 'Проверяем микрофон…'});
-    const device = label('caption', {ellipsize: imports.gi.Pango.EllipsizeMode.END, max_width_chars: 44});
+    const device = new Gtk.DropDown({halign: Gtk.Align.CENTER, tooltip_text: 'Микрофон для MicMute'});
+    box.append(device);
+    let inputs = [], signature = '';
+    device.connect('notify::selected', () => {
+        if (drawing || !last || !inputs[device.selected]) return;
+        const id = inputs[device.selected].id;
+        if (id !== (last.config.input || '')) send('device', '', id);
+    });
     const rows = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, margin_top: 15});
     rows.add_css_class('settings');
     box.append(rows);
@@ -65,7 +72,20 @@ function createNative(win, send) {
         const title = problem ? 'Нет входа' : muted ? 'Выключен' : holding ? 'Можно говорить' : 'Включён';
         win.set_title('MicMute — ' + title);
         state.label = problem ? 'Вход недоступен' : muted ? 'Микрофон выключен' : holding ? title : 'Микрофон включён';
-        device.label = data.name || 'Системный микрофон';
+        const chosen = config.input || '';
+        const available = data.inputs || [];
+        const token = JSON.stringify([available, chosen, data.name]);
+        if (token !== signature) {
+            signature = token;
+            const system = available.find(item => item.default)?.name || (!chosen && data.name);
+            inputs = [{id: '', name: system ? 'Авто · ' + system : 'Системный микрофон'}, ...available];
+            if (chosen && !inputs.some(item => item.id === chosen))
+                inputs.push({id: chosen, name: 'Выбранный микрофон отключён'});
+            device.model = Gtk.StringList.new(inputs.map(item =>
+                item.name.length > 49 ? item.name.slice(0, 46) + '…' : item.name));
+        }
+        device.selected = inputs.findIndex(item => item.id === chosen);
+        device.sensitive = !recording && inputs.length > 1;
         icon.icon_name = problem ? 'dialog-warning-symbolic' :
             muted ? 'microphone-sensitivity-muted-symbolic' : 'microphone-sensitivity-high-symbolic';
         power.sensitive = !problem;
@@ -78,10 +98,15 @@ function createNative(win, send) {
         twice.active = !!config.double;
         login.active = !!autostart;
         loginLabel.label = backend === 'gnome' ? 'Автозапуск и значок GNOME' : 'Запускать при входе в систему';
-        const issue = data.error || problem || data.keyError;
+        const issue = data.error || problem || data.keyError ||
+            (backend === 'gnome' && !data.online && 'Горячие клавиши отключены. Включите «Автозапуск и значок GNOME».');
         hint.label = recording ? 'Нажмите клавишу, колёсико или боковую кнопку. Esc отменит запись.' :
             issue || (backend === 'gnome' ? 'Автозапуск управляет расширением GNOME, значком и горячими клавишами.' :
             'Чтобы изменить сочетание, нажмите на него и выберите клавишу или кнопку мыши.');
+        if (!issue && !recording && backend === 'gnome' && [config.hold, config.double ? '' : config.toggle].some(key => {
+            const n = key.match(/Mouse([45])$/)?.[1];
+            return n && !data.mouseMap?.includes(n);
+        })) hint.label = 'Если боковая кнопка не работает в других окнах, выполните micmute mouse-map. Подробности в micmute help.';
         if (issue && !recording) hint.add_css_class('warning');
         else hint.remove_css_class('warning');
         drawing = false;

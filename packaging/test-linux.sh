@@ -9,18 +9,28 @@ cat > build/pactl <<'PULSE'
 #!/bin/sh
 case "$1" in
  get-default-source) echo "VirtualTestMic";;
- -f) printf '[{"name":"VirtualTestMic","description":"Test","mute":%s}]\n' "$(cat "$XDG_RUNTIME_DIR/muted")";;
- set-source-mute)
-   case "$3" in
-    0) echo false > "$XDG_RUNTIME_DIR/muted";;
-    1) echo true > "$XDG_RUNTIME_DIR/muted";;
-   esac;;
+ -f) printf '[{"name":"VirtualTestMic","description":"Test","mute":%s},{"name":"USB","description":"USB Test","mute":%s}]\n' "$(cat "$XDG_RUNTIME_DIR/muted")" "$(cat "$XDG_RUNTIME_DIR/usb")";;
+ set-source-mute|get-source-mute)
+   case "$2" in
+     VirtualTestMic) state="$XDG_RUNTIME_DIR/muted";;
+     USB) state="$XDG_RUNTIME_DIR/usb";;
+     *) exit 1;;
+   esac
+   if [ "$1" = get-source-mute ]; then
+     if grep -qx true "$state"; then echo 'Mute: yes'; else echo 'Mute: no'; fi
+   else
+     case "$3" in
+       0) echo false > "$state";;
+       1) echo true > "$state";;
+     esac
+   fi;;
  subscribe) exec sleep 120;;
  *) exit 1;;
 esac
 PULSE
 chmod +x build/pactl
 echo true > "$XDG_RUNTIME_DIR/muted"
+echo false > "$XDG_RUNTIME_DIR/usb"
 micmute bind hold Mouse4
 micmute bind toggle Backquote
 if micmute ptt down; then exit 1; fi
@@ -48,6 +58,18 @@ get_tooltip(){
   --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem ToolTip
 }
 get_tooltip | grep 'выключен'
+micmute devices --json | jq -e '.inputs | length == 2'
+micmute device USB
+await_state '.id=="USB" and .muted'
+xdotool mousedown 8
+await_state '.id=="USB" and .holding and (.muted | not)'
+grep -qx true "$XDG_RUNTIME_DIR/muted"
+grep -qx false "$XDG_RUNTIME_DIR/usb"
+xdotool mouseup 8
+await_state '.muted and (.holding | not)'
+micmute doctor --json | jq -e '.shortcutPresses==1'
+micmute device default
+await_state '.id=="VirtualTestMic" and .muted'
 xdotool mousedown 8
 await_state '.holding and (.muted | not)'
 micmute waybar | jq -e '.class == "live"'

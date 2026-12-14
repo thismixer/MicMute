@@ -6,7 +6,7 @@
 static const AudioObjectPropertyAddress defaultInput = {
     kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
 static const AudioObjectPropertyAddress inputMute = {
-    kAudioDevicePropertyMute, kAudioDevicePropertyScopeInput, kAudioObjectPropertyElementMain};
+    kAudioDevicePropertyMute, kAudioDevicePropertyScopeInput, kAudioObjectPropertyElementWildcard};
 #import "_cgo_export.h"
 
 static void sendMessage(NSDictionary *msg) {
@@ -111,6 +111,7 @@ static void bindKeys(int hold, int hm, int toggle, int tm) {
 @property(nonatomic,strong) NSWindow *window;
 @property(nonatomic,strong) WKWebView *web;
 @property(nonatomic,strong) NSStatusItem *item;
+@property(nonatomic,strong) NSMenu *statusMenu;
 @property(nonatomic,strong) NSMenuItem *status;
 @property(nonatomic,strong) NSMenuItem *toggle;
 @property(nonatomic,copy) NSString *html;
@@ -168,7 +169,10 @@ static MicApp *app;
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:[self menuItem:@"Открыть MicMute…" selector:@selector(show:)]];
     [menu addItem:[self menuItem:@"Завершить MicMute" selector:@selector(quit:)]];
-    self.item.menu=menu;
+    self.statusMenu=menu;
+    self.item.button.target=self;
+    self.item.button.action=@selector(statusClick:);
+    [self.item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
     NSNotificationCenter *nc=NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSString *name in @[NSWorkspaceWillSleepNotification,NSWorkspaceSessionDidResignActiveNotification,NSWorkspaceScreensDidSleepNotification])
         [nc addObserver:self selector:@selector(suspend:) name:name object:nil];
@@ -205,6 +209,14 @@ static MicApp *app;
     [web loadHTMLString:self.html baseURL:nil];
 }
 - (void)suspend:(id)note {memset(pressedKeys,0,sizeof(pressedKeys));action(@"stop");}
+- (void)statusClick:(NSStatusBarButton *)button {
+    NSEvent *event=NSApp.currentEvent;
+    if (event.type==NSEventTypeRightMouseUp || (event.modifierFlags & NSEventModifierFlagControl) || !self.toggle.enabled) {
+        [self.statusMenu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSMaxY(button.bounds)) inView:button];
+    } else {
+        action(@"toggle");
+    }
+}
 - (void)toggleMic:(id)sender {action(@"toggle");}
 - (void)quit:(id)sender { [NSApp terminate:nil]; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
@@ -261,8 +273,11 @@ static MicApp *app;
     NSImage *img=[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
     img.template=YES;
     self.item.button.image=img;
-    self.item.button.toolTip=label;
-    self.status.title=label;
+    self.item.button.contentTintColor=unavailable ? NSColor.systemOrangeColor :
+        muted ? NSColor.systemRedColor : NSColor.systemMintColor;
+    NSString *detail=[d[@"name"] length] ? [NSString stringWithFormat:@"%@ · %@",label,d[@"name"]] : label;
+    self.item.button.toolTip=[detail stringByAppendingString:@"\nПравый клик — меню"];
+    self.status.title=detail;
     self.toggle.enabled=!unavailable;
     self.toggle.title=muted?@"Включить микрофон":@"Выключить микрофон";
     if(self.web) [self.web evaluateJavaScript:[NSString stringWithFormat:@"window.receive && window.receive(%@)",json] completionHandler:nil];

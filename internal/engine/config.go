@@ -11,9 +11,15 @@ import (
 )
 
 type Config struct {
+	Input  string `json:"input,omitempty"`
 	Hold   string `json:"hold"`
 	Toggle string `json:"toggle"`
 	Double bool   `json:"double"`
+}
+
+func (c Config) Bindings() Config {
+	c.Input = ""
+	return c
 }
 
 func Defaults() Config {

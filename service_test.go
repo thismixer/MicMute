@@ -10,8 +10,8 @@ import (
 
 type mock struct{ muted bool }
 
-func (m *mock) Default() (engine.Device, error) {
-	return engine.Device{ID: "test", Name: "Test", Muted: m.muted}, nil
+func (m *mock) Read(string) (engine.Device, []engine.Input, error) {
+	return engine.Device{ID: "test", Name: "Test", Muted: m.muted}, nil, nil
 }
 func (m *mock) Set(_ string, mute bool) error { m.muted = mute; return nil }
 func TestRoundTrip(t *testing.T) {

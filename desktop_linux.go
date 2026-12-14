@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"reflect"
 	"strings"
 	"syscall"
 	"time"
@@ -30,6 +31,7 @@ func panel() error {
 		return err
 	}
 	s.controller.State.Backend = "gnome"
+	s.controller.State.MouseMap = installedMouseMap()
 	s.controller.State.Autostart = true
 	// GNOME Shell uses the same nonblocking feed as the other views.
 	updates, remove := s.updates.subscribe()
@@ -219,8 +221,11 @@ func runWindow(gnome bool, launchError string, native bool) error {
 	var view liveView
 	enc := json.NewEncoder(stdin)
 	var last response
-	var recording, fallback bool
+	var recording, fallback, localHold bool
 	defer func() {
+		if localHold {
+			remote(message{Action: "up"})
+		}
 		if recording {
 			remote(message{Action: "cancel"})
 		}
@@ -280,7 +285,7 @@ func runWindow(gnome bool, launchError string, native bool) error {
 				}
 			}
 		}
-		if r == last && r.Error == "" {
+		if reflect.DeepEqual(r, last) && r.Error == "" {
 			continue
 		}
 		if err = enc.Encode(r); err != nil {
