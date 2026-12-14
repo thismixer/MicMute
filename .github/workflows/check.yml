@@ -33,11 +33,15 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.25.x'
+          cache: false
       - run: make source
       - name: Build with makepkg and check installed files on Arch
         run: |
           docker run --rm -v "$PWD/build:/input:ro" archlinux:base-devel bash -euc '
-            pacman -Syu --noconfirm --needed go nodejs libpulse gjs gtk4 webkitgtk-6.0
+            pacman -Syu --noconfirm --needed go libpulse gjs gtk4 webkitgtk-6.0
             useradd --create-home builder
             cd /home/builder
             cp /input/aur/{PKGBUILD,.SRCINFO} /input/release/MicMute-*.tar.gz .
@@ -50,3 +54,22 @@ jobs:
             micmute version
             test -f /usr/share/gnome-shell/extensions/micmute@io.micmute.desktop/extension.js
           '
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dbus-x11 xvfb xauth xdotool jq gjs gir1.2-gtk-4.0 gir1.2-webkit-6.0
+      - run: |
+          go vet ./...
+          dbus-run-session -- xvfb-run -a env MICMUTE_TEST_XVFB=1 MICMUTE_TEST_DBUS=1 go test -race -v ./...
+          make build
+          dbus-run-session -- xvfb-run -a bash packaging/test-linux.sh

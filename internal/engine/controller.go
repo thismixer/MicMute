@@ -23,13 +23,16 @@ type Command struct {
 }
 type State struct {
 	Device
-	Config    Config `json:"config"`
-	Problem   string `json:"problem,omitempty"`
-	KeyError  string `json:"keyError,omitempty"`
-	Holding   bool   `json:"holding"`
-	Recording string `json:"recording,omitempty"`
-	Online    bool   `json:"online"`
-	Platform  string `json:"platform"`
+	Config      Config `json:"config"`
+	Problem     string `json:"problem,omitempty"`
+	KeyError    string `json:"keyError,omitempty"`
+	Holding     bool   `json:"holding"`
+	Recording   string `json:"recording,omitempty"`
+	Online      bool   `json:"online"`
+	Backend     string `json:"backend,omitempty"`
+	BoundHold   string `json:"boundHold,omitempty"`
+	BoundToggle string `json:"boundToggle,omitempty"`
+	Platform    string `json:"platform"`
 }
 
 const (
@@ -161,8 +164,11 @@ func (c *Controller) configure(msg Command) error {
 	if err = c.Save(cfg); err != nil {
 		return err
 	}
+	if cfg != c.State.Config {
+		c.State.BoundHold, c.State.BoundToggle = "", ""
+		c.State.KeyError = ""
+	}
 	c.State.Config = cfg
-	c.State.KeyError = ""
 	return nil
 }
 
@@ -188,6 +194,13 @@ func (c *Controller) Handle(m Command, now time.Time) error {
 		return nil
 	case "status":
 		return c.Refresh()
+	case "bound":
+		s.BoundHold, s.BoundToggle = m.Key, m.Value
+		return nil
+	case "lost":
+		s.KeyError = m.Value
+		s.BoundHold, s.BoundToggle = "", ""
+		return c.Stop()
 	case "keyError":
 		s.KeyError = m.Value
 		return nil

@@ -5,13 +5,13 @@ if [ "$(id -u)" -eq 0 ]; then
  echo "Запустите установку из своей учётной записи без sudo." >&2
  exit 1
 fi
-if [ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]; then
- echo "Этот архив собран для Linux x86-64." >&2
+if [ "$(uname -s)-$(uname -m)" != "Linux-$(cat arch)" ]; then
+ echo "Этот архив собран для Linux $(cat arch)." >&2
  exit 1
 fi
-for exe in pactl gjs gnome-extensions; do
+for exe in pactl gjs; do
  if ! command -v "$exe" >/dev/null; then
-  echo "Отсутствует $exe. Установите libpulse, gjs, gtk4, webkitgtk-6.0 и GNOME Shell." >&2
+  echo "Отсутствует $exe. Установите pactl, gjs, GTK 4 и WebKitGTK 6.0." >&2
   exit 1
  fi
 done
@@ -36,9 +36,7 @@ while IFS= read -r line;do
  esac
 done < io.micmute.MicMute.desktop > "$desktop"
 echo "Установлено в $bin/micmute. Настройки доступны в меню приложений."
-if gnome-extensions enable "$uuid" 2>/dev/null && gnome-extensions list --enabled | grep -Fxq "$uuid"; then
- echo "Расширение включено. После обновления выйдите из сеанса и войдите снова."
-else
- echo "Выйдите из сеанса GNOME и войдите снова. Затем выполните"
- echo "gnome-extensions enable $uuid"
-fi
+case "${XDG_CURRENT_DESKTOP:-}" in
+ *GNOME*) echo "Войдите в сеанс заново и нажмите «Показать микрофон на панели GNOME» в MicMute." ;;
+ *) echo "Для запуска выполните $bin/micmute gui" ;;
+esac

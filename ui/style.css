@@ -74,3 +74,8 @@ kbd.symbol {font-size:17px}
 @media (max-width:380px){.row{font-size:13px;flex-wrap:wrap;gap:3px}.combo{flex-wrap:wrap}h1{font-size:22px}}
 @media (prefers-reduced-motion:reduce){*,*::after{transition:none!important}}
 header[hidden]{display:none}
+
+#panel:not([hidden]){display:flex;align-items:center;justify-content:center;gap:8px;margin-top:12px;width:100%;padding:10px 6px;border-radius:11px;color:var(--mint);background:#7fe6cc12;font-size:14px;font-weight:550}
+#panel:enabled:hover{background:#7fe6cc20}
+#panel svg{width:18px;height:18px}
+.combo{flex-wrap:wrap;justify-content:flex-end}

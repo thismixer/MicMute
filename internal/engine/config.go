@@ -38,6 +38,16 @@ func Shortcut(raw string) (string, error) {
 				return "", errors.New("выберите одну основную клавишу")
 			}
 			switch p {
+			case "BACKQUOTE", "GRAVE", "`", "Ё":
+				key = "Backquote"
+			case "MIDDLE":
+				key = "Mouse3"
+			case "BACK":
+				key = "Mouse4"
+			case "FORWARD":
+				key = "Mouse5"
+			case "MOUSE3", "MOUSE4", "MOUSE5", "MOUSE6", "MOUSE7", "MOUSE8":
+				key = "Mouse" + p[5:]
 			case "SPACE":
 				key = "Space"
 			case "RETURN", "ENTER":
@@ -53,7 +63,7 @@ func Shortcut(raw string) (string, error) {
 				if (len(p) == 1 && strings.Contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", p)) || (n >= 1 && n <= 19 && p == "F"+strconv.Itoa(n)) {
 					key = p
 				} else {
-					return "", errors.New("допустимы A–Z, 0–9, F1–F19, Space, Enter, Tab, Backspace и стрелки")
+					return "", errors.New("допустимы A–Z, 0–9, F1–F19, Backquote, Mouse3–Mouse8, Space, Enter, Tab, Backspace и стрелки")
 				}
 			}
 			continue

@@ -3,7 +3,7 @@ const byId=id=>document.getElementById(id);
 const send=(action,key='',value='')=>window.webkit.messageHandlers.micmute.postMessage(JSON.stringify({action,key,value}));
 let last, recording='', timer, noticeTimer, notice='';
 const macSymbols={Ctrl:'⌃',Alt:'⌥',Shift:'⇧',Super:'⌘'};
-const commonSymbols={Left:'←',Right:'→',Up:'↑',Down:'↓',Backspace:'⌫',Enter:'↵',Tab:'⇥'};
+const commonSymbols={Backquote:'`',Left:'←',Right:'→',Up:'↑',Down:'↓',Backspace:'⌫',Enter:'↵',Tab:'⇥'};
 for(const wave of document.querySelectorAll('.wave')){
  [6,12,17,9,24,44,21,34,72,48,22,44,88,54,23,12].forEach((h,i)=>{
   const bar=document.createElement('i');
@@ -18,12 +18,12 @@ function buttons(id,combo,twice){
  btn.classList.toggle('recording',active);
  btn.disabled=twice;
  holder.replaceChildren();
- if(active){holder.textContent='Нажмите клавиши…';return}
+ if(active){holder.textContent='Жду нажатия…';return}
  if(twice)holder.append('2 × ');
  for(const token of combo.split('+')){
   const cap=document.createElement('kbd');
   const label=(last.platform==='darwin' && macSymbols[token])||commonSymbols[token]||token;
-  cap.textContent=label;
+  cap.textContent=label.replace(/^Mouse([3-8])$/, 'Мышь $1');
   if(label!==token)cap.className='symbol';
   holder.append(cap);
  }
@@ -44,12 +44,21 @@ function draw(){
  buttons('hold',config.hold,false);
  buttons('toggle',config.double?config.hold:config.toggle,config.double);
  byId('double').setAttribute('aria-checked',String(config.double));
- const warning=notice||problem||keyError||(!online && platform==='linux'?'Для глобальных клавиш включите расширение MicMute в GNOME.':'');
+ const panel=byId('panel');
+ panel.hidden=last.backend!=='gnome' || online || !!recording;
+ const help={
+  hyprland:'Сохраните вывод micmute bindings hyprland в конфигурацию Hyprland.',
+  sway:'Добавьте вывод micmute bindings sway в конфигурацию Sway.',
+  manual:'Настройте команды micmute ptt down и micmute ptt up в окружении.',
+  gnome:online?'':'Включите расширение для значка и горячих клавиш.',
+  portal:[last.boundHold,last.boundToggle].filter(Boolean).join(' · ')
+ };
+ const warning=notice||problem||keyError;
  const hint=byId('hint');
  hint.classList.toggle('alert',!!warning && !recording);
- hint.textContent=recording?'Нажмите клавишу или сочетание. Esc отменит запись.':warning||
-  (config.double?'Удерживайте клавишу для речи. Два быстрых нажатия включат или выключат микрофон до следующего переключения.':
-  'Нажмите на сочетание, чтобы изменить его. Когда вы отпустите клавишу удержания, микрофон выключится.');
+ hint.textContent=recording?'Нажмите клавишу, колёсико или боковую кнопку мыши. Esc отменит запись.':warning||help[last.backend]||
+  (config.double?'Удерживайте для речи. Два быстрых нажатия включат или выключат микрофон до следующего переключения.':
+  'Чтобы изменить сочетание, выберите строку и нажмите клавишу или кнопку мыши.');
 }
 function warn(text){
  notice=text;
@@ -80,6 +89,7 @@ for(const id of ['hold','toggle']){
   draw();
  };
 }
+byId('panel').onclick=()=>{notice='';send('enablePanel')};
 byId('reset').onclick=()=>{cancel();notice='';send('reset')};
 byId('power').onclick=()=>{cancel();send('toggle')};
 byId('double').onclick=()=>{cancel();notice='';send('double','',last.config.double?'off':'on')};
@@ -92,15 +102,30 @@ window.addEventListener('keydown',e=>{
  const code=e.code;
  if(code==='Escape'){cancel();return}
  if(/^(Shift|Control|Alt|Meta|OS|Fn)/.test(code))return;
- let key=code.replace(/^(Key|Digit|Arrow)/,'');
- if(!/^(?:[A-Z0-9]|F[1-9]|F1[0-9]|Space|Tab|Enter|Up|Down|Left|Right|Backspace)$/.test(key)){
-  cancel();warn('Выберите букву, цифру, F1–F19, стрелку, Space, Tab, Enter или Backspace.');return;
+ let key=(code==='Backquote'||(!code && /^[ёЁ`]$/.test(e.key)))?'Backquote':code.replace(/^(Key|Digit|Arrow)/,'');
+ if(!/^(?:[A-Z0-9]|F[1-9]|F1[0-9]|Backquote|Space|Tab|Enter|Up|Down|Left|Right|Backspace)$/.test(key)){
+  cancel();warn('Выберите букву, цифру, F1–F19, `, стрелку, Space, Tab, Enter, Backspace или кнопку мыши.');return;
  }
+ finish(key,e);
+},true);
+function finish(key,e){
+ if(!recording)return;
  const keys=[e.ctrlKey&&'Ctrl',e.altKey&&'Alt',e.shiftKey&&'Shift',e.metaKey&&'Super',key].filter(Boolean).join('+');
  const id=recording;
  recording='';
  clearTimeout(timer);
  send('bind',id,keys);
  draw();
+}
+window.recordMouse=(n,ctrlKey,altKey,shiftKey,metaKey)=>{
+ if(!recording||n<3||n>8)return;
+ finish('Mouse'+n,{ctrlKey,altKey,shiftKey,metaKey});
+};
+window.addEventListener('mousedown',e=>{
+ if(!recording||e.button===0||e.button===2)return;
+ e.preventDefault();
+ e.stopPropagation();
+ window.recordMouse(e.button===1?3:e.button+1,e.ctrlKey,e.altKey,e.shiftKey,e.metaKey);
 },true);
+window.addEventListener('auxclick',e=>e.preventDefault(),true);
 send('ready');

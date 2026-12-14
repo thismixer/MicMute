@@ -9,7 +9,9 @@ import (
 	"strings"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
+
+var platformCommand func([]string) (bool, error)
 
 var color bool
 
@@ -29,15 +31,22 @@ func printHelp() {
   micmute toggle                Переключить
   micmute keys                  Показать горячие клавиши
   micmute bind hold F8          Говорить, пока клавиша нажата
+  micmute bind hold Mouse4      Удерживать боковую кнопку мыши
+  micmute bind toggle Backquote Назначить клавишу ` + "`" + ` / Ё
   micmute bind toggle Ctrl+M    Переключать одним нажатием
   micmute double on | off       Дважды нажать клавишу удержания
   micmute reset                 Сочетания по умолчанию
 
   Можно использовать Ctrl, Alt, Shift, Super (Cmd на Mac), A–Z,
-  0–9, F1–F19, стрелки, Space, Backspace, Tab и Enter.
+  0–9, F1–F19, стрелки, Space, Backspace, Tab, Enter, Backquote, Mouse3–Mouse8.
   --json доступен для команд состояния и настроек.`)
 	if runtime.GOOS == "linux" {
-		fmt.Println("  Для глобальных клавиш включите расширение MicMute в GNOME.")
+		fmt.Println(`
+  micmute enable-panel          Включить индикатор GNOME
+  micmute daemon                Фоновая служба и значок в трее
+  micmute ptt down|up|toggle    Нажатие и отпускание для композитора
+  micmute bindings <тип>        hyprland, hyprland-legacy, sway, waybar
+  micmute waybar                Состояние микрофона для Waybar`)
 	}
 }
 func combo(s string) string {
@@ -87,6 +96,11 @@ func run() error {
 			asJSON = true
 		} else if !strings.HasPrefix(a, "-psn_") {
 			args = append(args, a)
+		}
+	}
+	if platformCommand != nil {
+		if ok, err := platformCommand(args); ok {
+			return err
 		}
 	}
 	m, err := parse(args)

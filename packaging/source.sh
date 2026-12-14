@@ -7,7 +7,24 @@ version=$(awk -F'"' '/^const version = /{print $2}' main.go)
 git diff --quiet HEAD -- || { echo "Commit changes before packaging." >&2; exit 1; }
 mkdir -p build/release build/aur
 file="MicMute-$version.tar.gz"
-git archive --prefix="MicMute-$version/" --format=tar HEAD | gzip -n > "build/release/$file"
+# Include pinned modules in the release so makepkg can build offline.
+stage=$(mktemp -d "$PWD/build/source.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+git archive HEAD | tar -xf - -C "$stage"
+(cd "$stage" && go mod vendor)
+python3 - "$stage" "build/release/$file" "MicMute-$version" "$(git show -s --format=%ct HEAD)" <<'PYTHON'
+import gzip, pathlib, sys, tarfile
+base, dest, prefix, stamp = sys.argv[1:]
+def metadata(entry):
+    entry.uid = entry.gid = 0
+    entry.uname = entry.gname = "root"
+    entry.mtime = int(stamp)
+    entry.mode = 0o755 if entry.isdir() or entry.mode & 0o111 else 0o644
+    return entry
+with open(dest, "wb") as out, gzip.GzipFile(filename="", mode="wb", fileobj=out, mtime=0) as zipped:
+    with tarfile.open(fileobj=zipped, mode="w|") as archive:
+        archive.add(pathlib.Path(base), arcname=prefix, filter=metadata)
+PYTHON
 sha=$(shasum -a 256 "build/release/$file" | awk '{print $1}')
 sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$sha/g" packaging/aur/PKGBUILD.in > build/aur/PKGBUILD
 cp LICENSE build/aur/LICENSE
@@ -30,7 +47,6 @@ else
         emit url "$url"
         emit arch "${arch[@]}"
         emit license "${license[@]}"
-        emit checkdepends "${checkdepends[@]}"
         emit makedepends "${makedepends[@]}"
         emit depends "${depends[@]}"
         emit optdepends "${optdepends[@]}"

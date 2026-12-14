@@ -24,13 +24,32 @@ static void transition(int key, BOOL down) {
 
 // Events sent straight to the focused window may bypass the system hotkey
 // dispatcher. Only match the two registered shortcuts in this application.
-static NSEvent *localKey(NSEvent *event) {
+static int modifiers(NSEvent *event) {
     NSUInteger flags=event.modifierFlags;
     int mods=0;
     if (flags & NSEventModifierFlagCommand) mods|=cmdKey;
     if (flags & NSEventModifierFlagOption) mods|=optionKey;
     if (flags & NSEventModifierFlagControl) mods|=controlKey;
     if (flags & NSEventModifierFlagShift) mods|=shiftKey;
+    return mods;
+}
+
+static BOOL mouseShortcut(NSEvent *event) {
+    NSInteger button=event.buttonNumber+1;
+    if (button<3 || button>8) return NO;
+    BOOL down=event.type==NSEventTypeOtherMouseDown;
+    for (int i=0;i<2;++i) {
+        if (registered[2*i]!=0x1000+button) continue;
+        if (down ? modifiers(event)==registered[2*i+1] : pressedKeys[i]) {
+            transition(i,down);
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static NSEvent *localKey(NSEvent *event) {
+    int mods=modifiers(event);
     for (int i=0;i<2;++i) {
         if (!keys[i]) continue;
         int required=registered[2*i+1];
@@ -71,7 +90,7 @@ static void bindKeys(int hold, int hm, int toggle, int tm) {
     }
     NSMutableArray *failed=[NSMutableArray array];
     for (int i=0;i<2;++i) {
-        if (requested[i*2]<0) continue;
+        if (requested[i*2]<0 || requested[i*2]>=0x1000) continue;
         EventHotKeyID ref={'MMut',(UInt32)i+1};
         if (!installed || RegisterEventHotKey(requested[i*2],requested[i*2+1],ref,
                   GetApplicationEventTarget(),kEventHotKeyExclusive,&keys[i])!=noErr)
@@ -90,6 +109,9 @@ static void bindKeys(int hold, int hm, int toggle, int tm) {
 @property(nonatomic,strong) NSMenuItem *toggle;
 @property(nonatomic,copy) NSString *html;
 @property(nonatomic,strong) id eventMonitor;
+@property(nonatomic,strong) id mouseMonitor;
+@property(nonatomic,strong) id localMouseMonitor;
+@property(nonatomic) BOOL recording;
 @property(nonatomic) BOOL quitting;
 @end
 static MicApp *app;
@@ -108,6 +130,23 @@ static MicApp *app;
     self.eventMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:
         NSEventMaskKeyDown|NSEventMaskKeyUp|NSEventMaskFlagsChanged
         handler:^NSEvent *(NSEvent *event){return localKey(event);}];
+    NSEventMask mouse=NSEventMaskOtherMouseDown|NSEventMaskOtherMouseUp;
+    self.mouseMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:mouse handler:^(NSEvent *event){
+        if (!app.recording) mouseShortcut(event);
+    }];
+    self.localMouseMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:mouse handler:^NSEvent *(NSEvent *event){
+        if (app.recording) {
+            if (event.type==NSEventTypeOtherMouseDown && event.window==app.window) {
+                int m=modifiers(event);
+                NSString *js=[NSString stringWithFormat:@"window.recordMouse(%ld,%d,%d,%d,%d)",
+                        (long)event.buttonNumber+1,!!(m&controlKey),!!(m&optionKey),!!(m&shiftKey),!!(m&cmdKey)];
+                [app.web evaluateJavaScript:js completionHandler:nil];
+                return nil;
+            }
+            return event;
+        }
+        return mouseShortcut(event) ? nil : event;
+    }];
     self.item=[[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
     self.item.button.image=[NSImage imageWithSystemSymbolName:@"mic" accessibilityDescription:@"MicMute"];
     NSMenu *menu=[[NSMenu alloc] initWithTitle:@"MicMute"];
@@ -174,6 +213,7 @@ static MicApp *app;
 }
 - (void)render:(NSString *)json {
     NSDictionary *d=[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    self.recording=d[@"recording"]!=nil;
     BOOL unavailable=d[@"problem"]!=nil;
     BOOL muted=[d[@"muted"] boolValue];
     NSString *label=unavailable?@"Нет доступа к микрофону":muted?@"Микрофон выключен":@"Микрофон включён";

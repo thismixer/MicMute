@@ -16,7 +16,7 @@ const masks = {
 function accelerator(shortcut) {
     const mods = shortcut.split('+');
     const key = mods.pop();
-    const names = {Enter: 'Return', Space: 'space', Backspace: 'BackSpace'};
+    const names = {Backquote: 'grave', Enter: 'Return', Space: 'space', Backspace: 'BackSpace'};
     const keysym = names[key] ?? (key.length === 1 ? key.toLowerCase() : key);
     return mods.map(m => '<' + (m === 'Ctrl' ? 'Control' : m) + '>').join('') + keysym;
 }
@@ -24,6 +24,8 @@ function accelerator(shortcut) {
 export default class MicMute extends Extension {
     enable() {
         this._bindings = new Map();
+        this._mouse = [];
+        this._mouseDown = new Map();
         this._button = new PanelMenu.Button(0.5, 'MicMute', false);
         this._icon = new St.Icon({icon_name: 'microphone-sensitivity-muted-symbolic', style_class: 'system-status-icon'});
         this._button.add_child(this._icon);
@@ -46,12 +48,13 @@ export default class MicMute extends Extension {
                 this._watchModifiers(key.mods);
             } else this._send('flip');
         });
-        this._release = global.display.connect('accelerator-deactivated', (_d, id) => {
+        // Mutter added accelerator-deactivated in GNOME 47.
+        this._release = Meta.KeyBindingFlags.TRIGGER_RELEASE ? global.display.connect('accelerator-deactivated', (_d, id) => {
             if (this._bindings.get(id)?.kind === 'hold') {
                 this._stopWatch();
                 this._send('up');
             }
-        });
+        }) : 0;
         this._start();
     }
 
@@ -119,7 +122,36 @@ export default class MicMute extends Extension {
         if (this._watch) GLib.Source.remove(this._watch);
         this._watch = 0;
     }
+    _mouseEvent(event) {
+        const type = event.type();
+        const down = type === Clutter.EventType.BUTTON_PRESS;
+        if (!down && type !== Clutter.EventType.BUTTON_RELEASE) return false;
+        const button = event.get_button();
+        if (!down) {
+            const kind = this._mouseDown.get(button);
+            this._mouseDown.delete(button);
+            if (kind === 'hold') {
+                this._stopWatch();
+                this._send('up');
+            }
+            return !!kind;
+        }
+        if (this._mouseDown.has(button)) return true;
+        const state = event.get_state();
+        const match = this._mouse.find(b => b.button === button &&
+            Object.keys(masks).every(m => !!(state & masks[m]) === b.mods.includes(m)));
+        if (!match) return false;
+        this._mouseDown.set(button, match.kind);
+        this._send(match.kind === 'hold' ? 'down' : 'flip');
+        if (match.kind === 'hold') this._watchModifiers(match.mods);
+        return true;
+    }
+
     _unbind() {
+        if (this._mouseSignal) global.stage.disconnect(this._mouseSignal);
+        this._mouseSignal = 0;
+        this._mouse = [];
+        this._mouseDown.clear();
         this._stopWatch();
         for (const id of this._bindings.keys()) {
             Main.wm.allowKeybinding(Meta.external_binding_name_for_action(id), Shell.ActionMode.NONE);
@@ -145,16 +177,30 @@ export default class MicMute extends Extension {
         const failed = [];
         for (const kind of (s.config.double ? ['hold'] : ['hold', 'toggle'])) {
             const combo = s.config[kind];
-            const flags = Meta.KeyBindingFlags.IGNORE_AUTOREPEAT | Meta.KeyBindingFlags.TRIGGER_RELEASE;
+            const mods = combo.split('+');
+            const main = mods.pop();
+            if (/^Mouse[3-8]$/.test(main)) {
+                const n = Number(main[5]);
+                this._mouse.push({button: n === 3 ? 2 : n + 4, mods, kind});
+                continue;
+            }
+            if (kind === 'hold' && !this._release) {
+                failed.push(combo + ' (удержание клавиши требует GNOME 47+)');
+                continue;
+            }
+            const flags = Meta.KeyBindingFlags.IGNORE_AUTOREPEAT |
+                (kind === 'hold' ? Meta.KeyBindingFlags.TRIGGER_RELEASE : 0);
             const id = global.display.grab_accelerator(accelerator(combo), flags);
             if (!id) {
                 failed.push(combo);
                 continue;
             }
-            this._bindings.set(id, {kind, mods: combo.split('+').slice(0, -1)});
+            this._bindings.set(id, {kind, mods});
             Main.wm.allowKeybinding(Meta.external_binding_name_for_action(id),
                 Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW);
         }
+        if (this._mouse.length)
+            this._mouseSignal = global.stage.connect('captured-event', (_stage, event) => this._mouseEvent(event));
         const warning = failed.length ? 'Не удалось назначить ' + failed.join(', ') + '. Выберите другие клавиши.' : '';
         this._send('keyError', warning);
         if (warning) Main.notifyError('MicMute', warning);
@@ -171,7 +217,7 @@ export default class MicMute extends Extension {
         if (this._retry) GLib.Source.remove(this._retry);
         this._retry = 0;
         global.display.disconnect(this._press);
-        global.display.disconnect(this._release);
+        if (this._release) global.display.disconnect(this._release);
         this._unbind();
         this._close();
         this._button.destroy();

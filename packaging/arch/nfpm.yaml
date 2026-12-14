@@ -1,24 +1,32 @@
 name: micmute
-arch: amd64
+arch: "${CPU}"
+maintainer: thismixer <thismixer@users.noreply.github.com>
 platform: linux
 version: "${VERSION}"
 release: "1"
-description: Microphone mute and push-to-talk with a GNOME Shell indicator and a CLI
+description: Microphone mute and push-to-talk for GNOME, Plasma, X11 and Wayland
 homepage: https://github.com/thismixer/MicMute
 license: MIT
 archlinux:
   arch: x86_64
   packager: thismixer <thismixer@users.noreply.github.com>
-depends:
-  - libpulse
-  - gjs
-  - gtk4
-  - webkitgtk-6.0
-suggests:
-  - "gnome-shell>=48: top bar indicator and global shortcuts"
-  - "pipewire-pulse: PulseAudio-compatible server for PipeWire"
+overrides:
+  archlinux:
+    depends: [libpulse, gjs, gtk4, webkitgtk-6.0]
+    suggests:
+      - "gnome-shell>=45: top bar indicator and global shortcuts"
+      - "xdg-desktop-portal: Wayland keyboard shortcuts"
+      - "xdg-desktop-portal-kde: Plasma Wayland shortcut backend"
+      - "pipewire-pulse: PulseAudio-compatible server for PipeWire"
+  deb:
+    depends: [pulseaudio-utils, gjs, gir1.2-gtk-4.0, gir1.2-webkit-6.0]
+    suggests: [xdg-desktop-portal]
+  rpm:
+    depends: [pulseaudio-utils, gjs, gtk4, webkitgtk6.0]
+    suggests: [xdg-desktop-portal]
 contents:
-  - src: build/MicMute-arch-x86_64/micmute
+  - src: build/MicMute-linux-${MACHINE}/micmute
+    expand: true
     dst: /usr/bin/micmute
     file_info:
       mode: 0755
@@ -34,3 +42,5 @@ contents:
     dst: /usr/share/doc/micmute/README.md
   - src: LICENSE
     dst: /usr/share/licenses/micmute/LICENSE
+  - src: THIRD_PARTY_NOTICES
+    dst: /usr/share/licenses/micmute/THIRD_PARTY_NOTICES

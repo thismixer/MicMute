@@ -24,9 +24,10 @@ type response struct {
 	Error string `json:"error,omitempty"`
 }
 type request struct {
-	msg   message
-	reply chan response
-	at    time.Time
+	msg      message
+	reply    chan response
+	at       time.Time
+	obsolete <-chan struct{}
 }
 type service struct {
 	controller *engine.Controller
@@ -140,6 +141,10 @@ func (s *service) listen() {
 				return
 			}
 			switch m.Action {
+			case "down", "up", "flip":
+				if runtime.GOOS != "linux" {
+					return
+				}
 			case "keys", "status", "snapshot", "mute", "unmute", "toggle", "show", "record", "cancel", "bind", "double", "reset":
 			default:
 				return
@@ -147,7 +152,7 @@ func (s *service) listen() {
 			reply := make(chan response, 1)
 			deadline := time.After(8 * time.Second)
 			select {
-			case s.queue <- request{m, reply, time.Now()}:
+			case s.queue <- request{msg: m, reply: reply, at: time.Now()}:
 			case <-deadline:
 				return
 			}
@@ -208,6 +213,11 @@ func (s *service) run() {
 			ticks++
 			err = c.Tick(now, runtime.GOOS == "darwin" || ticks%20 == 0 || c.State.Problem != "")
 		case req := <-s.queue:
+			select {
+			case <-req.obsolete:
+				continue
+			default:
+			}
 			m := req.msg
 			switch m.Action {
 			case "quit":
