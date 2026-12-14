@@ -26,6 +26,16 @@ jobs:
           codesign --verify --deep --strict build/MicMute.app
           lipo build/MicMute.app/Contents/MacOS/micmute -verify_arch x86_64 arm64
           build/MicMute.app/Contents/MacOS/micmute version
+      - name: Check login settings in a temporary home
+        run: |
+          export HOME=$(mktemp -d /tmp/mm.XXXXXX)
+          binary=build/MicMute.app/Contents/MacOS/micmute
+          login="$HOME/Library/LaunchAgents/io.micmute.desktop.plist"
+          "$binary" autostart on
+          plutil -lint "$login"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$login")" = background
+          "$binary" autostart off
+          test ! -f "$login"
   arch:
     runs-on: ubuntu-latest
     timeout-minutes: 20

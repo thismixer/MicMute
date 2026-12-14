@@ -32,6 +32,9 @@ app.connect('activate', () => {
     });
     Gtk.Settings.get_default().gtk_application_prefer_dark_theme = true;
     web = new WebKit.WebView();
+    web.connect('notify::title', () => {
+        win.set_title(web.get_title() || 'MicMute');
+    });
     const bridge = web.get_user_content_manager();
     bridge.connect('script-message-received::micmute', (_m, value) => {
         const raw = value.to_string();
@@ -56,6 +59,11 @@ app.connect('activate', () => {
     });
     win.add_controller(mouse);
     bridge.register_script_message_handler('micmute', null);
+    web.connect('web-process-terminated', () => {
+        recording = false;
+        print('{"action":"cancel"}');
+        print('{"action":"load"}');
+    });
     win.set_child(web);
     win.present();
     print('{"action":"load"}');

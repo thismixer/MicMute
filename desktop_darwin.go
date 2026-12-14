@@ -2,9 +2,9 @@ package main
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc -fblocks
-#cgo LDFLAGS: -framework AppKit -framework Carbon -framework WebKit
+#cgo LDFLAGS: -framework AppKit -framework Carbon -framework WebKit -framework CoreAudio
 #include <stdlib.h>
-void mmRun(const char *html);
+void mmRun(const char *html, int background);
 void mmRender(const char *json, int h, int hm, int t, int tm);
 void mmShow(void);
 void mmExit(void);
@@ -74,8 +74,16 @@ func renderMac(res response) {
 	}
 	C.mmRender(jsonStr, h, hm, t, tm)
 }
-func gui() error {
-	if _, ok, err := remote(message{Action: "show"}); err != nil || ok {
+func gui() error        { return runMac(false) }
+func background() error { return runMac(true) }
+func runMac(quiet bool) error {
+	action := "show"
+	var silent C.int
+	if quiet {
+		action = "snapshot"
+		silent = 1
+	}
+	if _, ok, err := remote(message{Action: action}); err != nil || ok {
 		return err
 	}
 	var err error
@@ -89,7 +97,7 @@ func gui() error {
 	html := C.CString(document())
 	defer C.free(unsafe.Pointer(html))
 	go current.run()
-	C.mmRun(html)
+	C.mmRun(html, silent)
 	return nil
 }
 func panel() error { return fmt.Errorf("для строки меню запустите micmute gui") }

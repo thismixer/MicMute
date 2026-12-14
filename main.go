@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 var platformCommand func([]string) (bool, error)
 
@@ -35,6 +35,7 @@ func printHelp() {
   micmute bind toggle Backquote Назначить клавишу ` + "`" + ` / Ё
   micmute bind toggle Ctrl+M    Переключать одним нажатием
   micmute double on | off       Дважды нажать клавишу удержания
+  micmute autostart on|off|status  Запуск при входе в систему
   micmute reset                 Сочетания по умолчанию
 
   Можно использовать Ctrl, Alt, Shift, Super (Cmd на Mac), A–Z,
@@ -68,7 +69,7 @@ func parse(args []string) (message, error) {
 	}
 	m := message{Action: args[0]}
 	switch m.Action {
-	case "status", "toggle", "mute", "unmute", "keys", "reset", "gui", "tui", "help", "-h", "--help", "version", "--version", "panel":
+	case "status", "toggle", "mute", "unmute", "keys", "reset", "gui", "tui", "help", "-h", "--help", "version", "--version", "panel", "background":
 		if len(args) == 1 {
 			return m, nil
 		}
@@ -76,6 +77,15 @@ func parse(args []string) (message, error) {
 		if len(args) == 3 {
 			m.Key = args[1]
 			m.Value = args[2]
+			return m, nil
+		}
+	case "autostart":
+		if len(args) == 1 {
+			m.Value = "status"
+			return m, nil
+		}
+		if len(args) == 2 && (args[1] == "on" || args[1] == "off" || args[1] == "status") {
+			m.Value = args[1]
 			return m, nil
 		}
 	case "double":
@@ -110,6 +120,8 @@ func run() error {
 	switch m.Action {
 	case "tui":
 		return terminal()
+	case "background":
+		return background()
 	case "gui":
 		return gui()
 	case "panel":
@@ -137,6 +149,12 @@ func run() error {
 		return nil
 	}
 	switch m.Action {
+	case "autostart":
+		if res.Autostart {
+			fmt.Println("Автозапуск включён")
+		} else {
+			fmt.Println("Автозапуск выключен")
+		}
 	case "keys", "bind", "double", "reset":
 		printKeys(res.Config)
 		if !res.Online {

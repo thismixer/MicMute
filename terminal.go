@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 	"unicode"
 )
 
@@ -100,29 +99,22 @@ func terminal() error {
 			}
 		}
 	}()
-	refresh := time.NewTicker(600 * time.Millisecond)
-	defer refresh.Stop()
+	updates := stateFeed(ctx)
+	var view liveView
 	prev := ""
-	action := "snapshot"
 	for {
-		r, e := execute(message{Action: action})
-		if e != nil {
-			return e
-		}
-		screen := dashboard(r)
-		if screen != prev {
-			fmt.Print("\033[H\033[J" + screen)
-			prev = screen
-		}
-		action = "snapshot"
+		var r response
+		var e error
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-refresh.C:
+		case event := <-updates:
+			r, e = view.next(event)
 		case ch, ok := <-input:
 			if !ok {
 				return nil
 			}
+			var action string
 			switch unicode.ToLower(ch) {
 			case 'q', 'й':
 				return nil
@@ -130,7 +122,18 @@ func terminal() error {
 				action = "toggle"
 			case 'm', 'ь':
 				action = "mute"
+			default:
+				continue
 			}
+			r, e = view.command(message{Action: action})
+		}
+		if e != nil {
+			r.Problem = e.Error()
+		}
+		screen := dashboard(r)
+		if screen != prev {
+			fmt.Print("\033[H\033[J" + screen)
+			prev = screen
 		}
 	}
 }

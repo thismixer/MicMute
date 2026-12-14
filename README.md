@@ -16,7 +16,7 @@ yay -S micmute
 micmute gui
 ```
 
-В GNOME для значка на верхней панели и горячих клавиш выйдите из сеанса, войдите снова и выполните `micmute enable-panel`.
+В GNOME после установки войдите в сеанс заново. Команда `micmute autostart on` включит расширение, значок на панели и горячие клавиши.
 
 ## Основные команды
 
@@ -31,4 +31,7 @@ micmute gui
 | `micmute keys` | Показать горячие клавиши |
 | `micmute bind hold Mouse4` | Назначить боковую кнопку мыши для удержания |
 | `micmute bind toggle Backquote` | Назначить клавишу Ё для переключения |
+| `micmute autostart on` | Запускать в фоне при входе в систему |
+| `micmute autostart off` | Отключить автозапуск |
+| `micmute autostart status` | Проверить автозапуск |
 | `micmute help` | Показать все команды |

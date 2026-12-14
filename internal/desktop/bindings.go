@@ -126,11 +126,11 @@ func Bindings(c engine.Config, target string) (string, error) {
 	}
 	switch target {
 	case "hyprland":
-		out.WriteString("hl.on(\"hyprland.start\", function() hl.exec_cmd(\"micmute daemon\") end)\n")
+		out.WriteString("hl.on(\"hyprland.start\", function() hl.exec_cmd(\"micmute background\") end)\n")
 	case "hyprland-legacy":
-		out.WriteString("exec-once = micmute daemon\n")
+		out.WriteString("exec-once = micmute background\n")
 	case "sway":
-		out.WriteString("exec micmute daemon\n")
+		out.WriteString("exec micmute background\n")
 	case "waybar":
 		return `"custom/micmute": {
   "exec": "micmute waybar",

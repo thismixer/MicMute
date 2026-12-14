@@ -190,3 +190,49 @@ func TestConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalMuteAndReplug(t *testing.T) {
+	c, a := setup()
+	event(t, c, "down", 0)
+	a.muted["A"] = true
+	event(t, c, "status", 50)
+	if c.State.Holding || !c.State.Muted {
+		t.Fatal("external mute ignored")
+	}
+	event(t, c, "up", 65)
+	event(t, c, "down", 1000)
+	a.current = "B"
+	event(t, c, "status", 1010)
+	if c.State.Holding || !a.muted["A"] || !a.muted["B"] {
+		t.Fatal("stale hold after device switch")
+	}
+	a.current = ""
+	if c.Handle(Command{Action: "down"}, time.UnixMilli(1100)) == nil {
+		t.Fatal("missing device")
+	}
+	a.current = "A"
+	event(t, c, "down", 1200)
+	if !c.State.Holding {
+		t.Fatal("lost press after reconnect")
+	}
+	a.fail = true
+	if c.Handle(Command{Action: "up"}, time.UnixMilli(1300)) == nil {
+		t.Fatal("expected write error")
+	}
+	a.fail = false
+	if err := c.Shutdown(); err != nil || !a.muted["A"] {
+		t.Fatal("no retry on shutdown", err)
+	}
+}
+
+func TestDoubleOffAfterRebind(t *testing.T) {
+	c, _ := setup()
+	for _, m := range []Command{{Action: "double", Value: "on"}, {Action: "bind", Key: "hold", Value: Defaults().Toggle}, {Action: "double", Value: "off"}} {
+		if err := c.Handle(m, time.Now()); err != nil {
+			t.Fatal(m, err)
+		}
+	}
+	if cfg := c.State.Config; cfg.Double || cfg.Hold == cfg.Toggle {
+		t.Fatal(cfg)
+	}
+}

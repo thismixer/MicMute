@@ -37,6 +37,6 @@ while IFS= read -r line;do
 done < io.micmute.MicMute.desktop > "$desktop"
 echo "Установлено в $bin/micmute. Настройки доступны в меню приложений."
 case "${XDG_CURRENT_DESKTOP:-}" in
- *GNOME*) echo "Войдите в сеанс заново и нажмите «Показать микрофон на панели GNOME» в MicMute." ;;
+ *GNOME*) echo "Войдите в сеанс заново и включите «Автозапуск и значок на панели GNOME» в MicMute." ;;
  *) echo "Для запуска выполните $bin/micmute gui" ;;
 esac

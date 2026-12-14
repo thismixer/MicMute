@@ -13,7 +13,7 @@ import (
 	"micmute/internal/engine"
 )
 
-func init() { platformCommand = linuxCommand }
+func init() { platformCommand = linuxCommand; sessionLogin = gnomeLogin }
 func linuxCommand(args []string) (bool, error) {
 	if len(args) == 1 {
 		switch args[0] {

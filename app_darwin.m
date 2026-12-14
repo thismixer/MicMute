@@ -1,6 +1,12 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 #import <Carbon/Carbon.h>
+#import <CoreAudio/CoreAudio.h>
+
+static const AudioObjectPropertyAddress defaultInput = {
+    kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+static const AudioObjectPropertyAddress inputMute = {
+    kAudioDevicePropertyMute, kAudioDevicePropertyScopeInput, kAudioObjectPropertyElementMain};
 #import "_cgo_export.h"
 
 static void sendMessage(NSDictionary *msg) {
@@ -101,7 +107,7 @@ static void bindKeys(int hold, int hm, int toggle, int tm) {
     sendMessage(@{@"action":@"keyError",@"value":warning});
 }
 
-@interface MicApp : NSObject <NSApplicationDelegate,NSWindowDelegate,WKScriptMessageHandler>
+@interface MicApp : NSObject <NSApplicationDelegate,NSWindowDelegate,WKScriptMessageHandler,WKNavigationDelegate>
 @property(nonatomic,strong) NSWindow *window;
 @property(nonatomic,strong) WKWebView *web;
 @property(nonatomic,strong) NSStatusItem *item;
@@ -111,6 +117,9 @@ static void bindKeys(int hold, int hm, int toggle, int tm) {
 @property(nonatomic,strong) id eventMonitor;
 @property(nonatomic,strong) id mouseMonitor;
 @property(nonatomic,strong) id localMouseMonitor;
+@property(nonatomic,copy) AudioObjectPropertyListenerBlock audioListener;
+@property(nonatomic) AudioDeviceID observedInput;
+@property(nonatomic) BOOL background;
 @property(nonatomic) BOOL recording;
 @property(nonatomic) BOOL quitting;
 @end
@@ -163,8 +172,37 @@ static MicApp *app;
     NSNotificationCenter *nc=NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSString *name in @[NSWorkspaceWillSleepNotification,NSWorkspaceSessionDidResignActiveNotification,NSWorkspaceScreensDidSleepNotification])
         [nc addObserver:self selector:@selector(suspend:) name:name object:nil];
-    [self show:nil];
+    self.audioListener=^(UInt32 count, const AudioObjectPropertyAddress *addresses){
+        action(@"audioChanged");
+    };
+    AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject,&defaultInput,
+        dispatch_get_main_queue(),self.audioListener);
+    [nc addObserver:self selector:@selector(wake:) name:NSWorkspaceDidWakeNotification object:nil];
+    if (!self.background) [self show:nil];
     action(@"ready");
+}
+- (void)observeInput:(AudioDeviceID)device {
+    if (device==self.observedInput || !self.audioListener) return;
+    if (self.observedInput)
+        AudioObjectRemovePropertyListenerBlock(self.observedInput,&inputMute,
+            dispatch_get_main_queue(),self.audioListener);
+    self.observedInput=0;
+    if (device && AudioObjectAddPropertyListenerBlock(device,&inputMute,
+            dispatch_get_main_queue(),self.audioListener)==noErr)
+        self.observedInput=device;
+}
+- (void)applicationWillTerminate:(NSNotification *)note {
+    [self observeInput:0];
+    if (self.audioListener) AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject,
+        &defaultInput,dispatch_get_main_queue(),self.audioListener);
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
+}
+- (void)wake:(id)note { [self observeInput:0];action(@"ready"); }
+- (void)applicationDidBecomeActive:(NSNotification *)note {action(@"ready");}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
+    if (web!=self.web) return;
+    action(@"cancel");
+    [web loadHTMLString:self.html baseURL:nil];
 }
 - (void)suspend:(id)note {memset(pressedKeys,0,sizeof(pressedKeys));action(@"stop");}
 - (void)toggleMic:(id)sender {action(@"toggle");}
@@ -187,7 +225,7 @@ static MicApp *app;
 - (void)show:(id)sender {
     if (!self.window) {
         NSWindowStyleMask style=NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskFullSizeContentView;
-        self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,500,586) styleMask:style backing:NSBackingStoreBuffered defer:NO];
+        self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,500,642) styleMask:style backing:NSBackingStoreBuffered defer:NO];
         self.window.title=@"MicMute";
         self.window.titleVisibility=NSWindowTitleHidden;
         self.window.titlebarAppearsTransparent=YES;
@@ -199,6 +237,7 @@ static MicApp *app;
         config.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;
         [config.userContentController addScriptMessageHandler:self name:@"micmute"];
         self.web=[[WKWebView alloc] initWithFrame:self.window.contentView.bounds configuration:config];
+        self.web.navigationDelegate=self;
         self.web.underPageBackgroundColor=self.window.backgroundColor;
         self.window.contentView=self.web;
         [self.web loadHTMLString:self.html baseURL:nil];
@@ -213,6 +252,7 @@ static MicApp *app;
 }
 - (void)render:(NSString *)json {
     NSDictionary *d=[NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    [self observeInput:(AudioDeviceID)[d[@"id"] longLongValue]];
     self.recording=d[@"recording"]!=nil;
     BOOL unavailable=d[@"problem"]!=nil;
     BOOL muted=[d[@"muted"] boolValue];
@@ -229,11 +269,12 @@ static MicApp *app;
 }
 @end
 
-void mmRun(const char *html) {
+void mmRun(const char *html, int background) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         app=[MicApp new];
+        app.background=background!=0;
         app.html=[NSString stringWithUTF8String:html];
         NSApp.delegate=app;
         [NSApp run];

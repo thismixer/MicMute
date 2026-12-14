@@ -28,6 +28,7 @@ type State struct {
 	KeyError    string `json:"keyError,omitempty"`
 	Holding     bool   `json:"holding"`
 	Recording   string `json:"recording,omitempty"`
+	Autostart   bool   `json:"autostart"`
 	Online      bool   `json:"online"`
 	Backend     string `json:"backend,omitempty"`
 	BoundHold   string `json:"boundHold,omitempty"`
@@ -62,6 +63,19 @@ func (c *Controller) Refresh() error {
 		c.State.Device = d
 		c.State.Problem = ""
 	}
+	// A device may change between the press and any subsequent read,
+	// including an explicit status request before the next audio event.
+	if c.State.Holding {
+		if err != nil || c.target != d.ID {
+			return errors.Join(err, c.Stop())
+		}
+		if d.Muted {
+			// An external mute cancels both the temporary hold and a pending double tap.
+			c.State.Holding = false
+			c.target = ""
+			c.tap = time.Time{}
+		}
+	}
 	return err
 }
 func (c *Controller) write(id string, mute bool) error {
@@ -93,8 +107,7 @@ func (c *Controller) closeHold() error {
 		return errors.Join(err, refreshErr)
 	}
 	if c.State.ID != old {
-		err = errors.Join(err, c.write(c.State.ID, true))
-		c.Refresh()
+		err = errors.Join(err, c.write(c.State.ID, true), c.Refresh())
 	}
 	return err
 }
@@ -104,6 +117,15 @@ func (c *Controller) Stop() error {
 	c.tap = time.Time{}
 	c.State.Recording = ""
 	return c.closeHold()
+}
+
+// A failed release may still be awaiting a retry when the app is closed.
+func (c *Controller) Shutdown() error {
+	err := c.Stop()
+	for i := 0; i < 3 && len(c.pending) > 0; i++ {
+		err = c.Tick(time.Now(), false)
+	}
+	return err
 }
 
 func (c *Controller) Tick(now time.Time, refresh bool) error {
@@ -125,7 +147,11 @@ func (c *Controller) Tick(now time.Time, refresh bool) error {
 		c.State.Recording = ""
 	}
 	if refresh {
-		c.Refresh()
+		// Device errors live in State.Problem and clear on recovery. Report
+		// a separate one-shot error only if closing a hold failed.
+		if e := c.Refresh(); e != nil && c.State.Problem == "" {
+			err = errors.Join(err, e)
+		}
 	}
 	if c.State.Holding && (now.Sub(c.started) >= HoldLimit || c.target != c.State.ID) {
 		err = errors.Join(err, c.Stop())
@@ -146,6 +172,14 @@ func (c *Controller) configure(msg Command) error {
 			return errors.New("используйте on или off")
 		}
 		cfg.Double = msg.Value == "on"
+		// While double-tap is on the other binding is hidden. Reuse a free
+		// default if the user assigned that binding to hold in the meantime.
+		if !cfg.Double && cfg.Hold == cfg.Toggle {
+			cfg.Toggle = Defaults().Toggle
+			if cfg.Toggle == cfg.Hold {
+				cfg.Toggle = Defaults().Hold
+			}
+		}
 	case "bind":
 		switch msg.Key {
 		case "hold":
@@ -237,10 +271,11 @@ func (c *Controller) Handle(m Command, now time.Time) error {
 		if c.down || s.Recording != "" {
 			return nil
 		}
-		c.down = true
 		if err := c.Refresh(); err != nil {
+			c.tap = time.Time{}
 			return err
 		}
+		c.down = true
 		c.second = s.Config.Double && !c.tap.IsZero() && now.Sub(c.tap) <= DoubleWindow && s.ID == c.tapID
 		c.tap = time.Time{}
 		c.started = now

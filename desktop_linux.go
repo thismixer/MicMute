@@ -27,8 +27,26 @@ func panel() error {
 		return err
 	}
 	s.controller.State.Backend = "gnome"
-	enc := json.NewEncoder(os.Stdout)
-	s.render = func(r response) { enc.Encode(r) }
+	s.controller.State.Autostart = true
+	// GNOME Shell uses the same nonblocking feed as the other views.
+	updates, remove := s.updates.subscribe()
+	defer remove()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		enc := json.NewEncoder(os.Stdout)
+		for {
+			select {
+			case <-done:
+				return
+			case r := <-updates:
+				if enc.Encode(r) != nil {
+					s.submit(message{Action: "quit"})
+					return
+				}
+			}
+		}
+	}()
 	go func() {
 		sc := bufio.NewScanner(os.Stdin)
 		for sc.Scan() {
@@ -70,6 +88,60 @@ func enablePanel() error {
 	return fmt.Errorf("Панель не ответила. Войдите в сеанс заново и проверьте micmute в приложении «Расширения».")
 }
 
+// GNOME already starts the panel's subprocess on login. Keep that single
+// owner instead of installing an additional service that races the extension.
+func gnomeLogin(value string) (response, bool, error) {
+	if !desktop.GNOME(os.Getenv) {
+		return response{}, false, nil
+	}
+	var err error
+	switch value {
+	case "on":
+		err = enablePanel()
+	case "off":
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		if e := exec.CommandContext(ctx, "gnome-extensions", "disable", extensionID).Run(); e != nil {
+			err = fmt.Errorf("Не удалось выключить расширение MicMute в GNOME.")
+		}
+	case "status":
+	default:
+		err = fmt.Errorf("укажите on, off или status")
+	}
+	r, _, _ := remote(message{Action: "snapshot"})
+	r.Autostart = r.Online && r.Backend == "gnome"
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		out, e := exec.CommandContext(ctx, "gnome-extensions", "list", "--enabled").Output()
+		if e != nil {
+			err = fmt.Errorf("Не удалось проверить автозапуск MicMute в GNOME.")
+		} else {
+			r.Autostart = false
+			for _, id := range strings.Fields(string(out)) {
+				if id == extensionID {
+					r.Autostart = true
+					break
+				}
+			}
+			if (value == "on" && !r.Autostart) || (value == "off" && r.Autostart) {
+				err = fmt.Errorf("Проверьте MicMute в приложении «Расширения» GNOME.")
+			}
+		}
+	}
+	if err != nil {
+		r.Error = err.Error()
+	}
+	return r, true, nil
+}
+
+func background() error {
+	if desktop.GNOME(os.Getenv) || !loginEnabled() {
+		return nil
+	}
+	return daemon()
+}
+
 func gui() error {
 	gnome := desktop.GNOME(os.Getenv)
 	var launchError string
@@ -94,6 +166,8 @@ func gui() error {
 	if err = cmd.Start(); err != nil {
 		return fmt.Errorf("установите gjs, gtk4 и webkitgtk-6.0: %w", err)
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	events := make(chan message, 16)
 	go func() {
 		defer close(events)
@@ -101,15 +175,19 @@ func gui() error {
 		for sc.Scan() {
 			var m message
 			if json.Unmarshal(sc.Bytes(), &m) == nil {
-				events <- m
+				select {
+				case events <- m:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	}()
-	refresh := time.NewTicker(550 * time.Millisecond)
-	defer refresh.Stop()
+	var updates <-chan response
+	var view liveView
 	enc := json.NewEncoder(stdin)
 	var last response
-	var ready, recording bool
+	var recording bool
 	defer func() {
 		if recording {
 			remote(message{Action: "cancel"})
@@ -117,6 +195,8 @@ func gui() error {
 	}()
 	for {
 		var m message
+		var r response
+		var e error
 		select {
 		case msg, ok := <-events:
 			if !ok {
@@ -124,53 +204,36 @@ func gui() error {
 			}
 			m = msg
 			switch m.Action {
-			case "enablePanel":
-				if !gnome {
-					continue
-				}
-				if e := enablePanel(); e != nil {
-					failure := last
-					failure.Error = e.Error()
-					if err = enc.Encode(failure); err != nil {
-						return err
-					}
-					continue
-				}
-				m.Action = "snapshot"
 			case "load":
 				if err = enc.Encode(map[string]string{"html": document()}); err != nil {
 					return err
 				}
 				continue
 			case "ready":
-				ready = true
-				m.Action = "snapshot"
+				if updates == nil {
+					updates = stateFeed(ctx)
+				} else if err = enc.Encode(last); err != nil {
+					return err
+				}
+				continue
 			case "record":
 				recording = true
 			case "cancel", "bind":
 				recording = false
 			}
-		case <-refresh.C:
-			if !ready {
-				continue
-			}
-			m.Action = "snapshot"
+			r, e = view.command(m)
+		case event := <-updates:
+			r, e = view.next(event)
 		}
-		r, e := execute(m)
 		if e != nil {
 			r = last
 			r.Problem = e.Error()
-		}
-		if !r.Online && m.Action != "snapshot" {
-			status, err := execute(message{Action: "status"})
-			if err == nil {
-				status.Error = r.Error
-				r = status
-			}
+			r.Platform = "linux"
 		}
 		if !r.Online {
 			if gnome {
 				r.Backend = "gnome"
+				r.Autostart = false
 			} else {
 				r.KeyError = launchError
 				if launchError == "" {
@@ -178,7 +241,7 @@ func gui() error {
 				}
 			}
 		}
-		if r == last && m.Action == "snapshot" {
+		if r == last && r.Error == "" {
 			continue
 		}
 		if err = enc.Encode(r); err != nil {

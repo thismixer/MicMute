@@ -81,23 +81,34 @@ func (p Pulse) Set(id string, muted bool) error {
 	return err
 }
 func Subscribe(ctx context.Context, changed chan<- struct{}) {
+	notify := func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	}
+	retry := false
 	for ctx.Err() == nil {
 		cmd := exec.CommandContext(ctx, "pactl", "subscribe")
 		cmd.Env = append(os.Environ(), "LC_ALL=C")
 		pipe, err := cmd.StdoutPipe()
 		if err == nil && cmd.Start() == nil {
+			if retry {
+				notify()
+			}
 			lines := bufio.NewScanner(pipe)
 			for lines.Scan() {
 				line := lines.Text()
 				if strings.Contains(line, " on source ") || strings.Contains(line, " on server ") {
-					select {
-					case changed <- struct{}{}:
-					default:
-					}
+					notify()
 				}
 			}
 			cmd.Wait()
+			if ctx.Err() == nil {
+				notify()
+			}
 		}
+		retry = true
 		select {
 		case <-ctx.Done():
 			return

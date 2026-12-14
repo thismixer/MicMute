@@ -30,6 +30,7 @@ type request struct {
 	obsolete <-chan struct{}
 }
 type service struct {
+	updates    stateHub
 	controller *engine.Controller
 	queue      chan request
 	listener   net.Listener
@@ -64,7 +65,7 @@ func newController() (*engine.Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &engine.Controller{Audio: audio.System{}, State: engine.State{Config: cfg, Platform: runtime.GOOS},
+	c := &engine.Controller{Audio: audio.System{}, State: engine.State{Config: cfg, Platform: runtime.GOOS, Autostart: loginEnabled()},
 		Save: func(cfg engine.Config) error { return engine.Save(file, cfg) }}
 	return c, nil
 }
@@ -127,7 +128,7 @@ func startService() (*service, error) {
 func (s *service) submit(m message) {
 	s.queue <- request{msg: m, at: time.Now()}
 }
-func (s *service) listen() {
+func (s *service) listen(ctx context.Context) {
 	for {
 		c, err := s.listener.Accept()
 		if err != nil {
@@ -141,11 +142,14 @@ func (s *service) listen() {
 				return
 			}
 			switch m.Action {
+			case "watch":
+				s.updates.serve(ctx, c)
+				return
 			case "down", "up", "flip":
 				if runtime.GOOS != "linux" {
 					return
 				}
-			case "keys", "status", "snapshot", "mute", "unmute", "toggle", "show", "record", "cancel", "bind", "double", "reset":
+			case "keys", "status", "snapshot", "mute", "unmute", "toggle", "show", "record", "cancel", "bind", "double", "reset", "autostart":
 			default:
 				return
 			}
@@ -177,20 +181,15 @@ func (s *service) run() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	defer func() {
-		if err := c.Stop(); err != nil {
+		if err := c.Shutdown(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			for i := 0; i < 3; i++ {
-				if c.Tick(time.Now(), false) == nil {
-					break
-				}
-			}
 		}
 		s.listener.Close()
 		if s.exit != nil {
 			s.exit()
 		}
 	}()
-	go s.listen()
+	go s.listen(ctx)
 	changed := make(chan struct{}, 1)
 	if runtime.GOOS == "linux" {
 		go audio.Subscribe(ctx, changed)
@@ -198,7 +197,10 @@ func (s *service) run() {
 	tick := time.NewTicker(600 * time.Millisecond)
 	defer tick.Stop()
 	c.Refresh()
-	s.render(answer(c, nil))
+	s.updates.publish(answer(c, nil))
+	if s.render != nil {
+		s.render(answer(c, nil))
+	}
 	var ticks int
 	for {
 		old := c.State
@@ -211,7 +213,7 @@ func (s *service) run() {
 			err = c.Tick(time.Now(), true)
 		case now := <-tick.C:
 			ticks++
-			err = c.Tick(now, runtime.GOOS == "darwin" || ticks%20 == 0 || c.State.Problem != "")
+			err = c.Tick(now, runtime.GOOS == "darwin" || ticks%5 == 0 || c.State.Problem != "")
 		case req := <-s.queue:
 			select {
 			case <-req.obsolete:
@@ -228,21 +230,36 @@ func (s *service) run() {
 				}
 				force = true
 			case "ready":
+				if c.State.Backend != "gnome" {
+					c.State.Autostart = loginEnabled()
+				}
+				err = c.Tick(req.at, true)
 				force = true
+			case "audioChanged":
+				err = c.Tick(req.at, true)
 			case "snapshot":
 			default:
-				err = c.Handle(m, req.at)
+				err = handle(c, m, req.at)
 			}
 			if req.reply != nil {
 				req.reply <- answer(c, err)
 			}
 		}
 		if force || old != c.State || err != nil {
-			s.render(answer(c, err))
+			r := answer(c, err)
+			s.updates.publish(r)
+			if s.render != nil {
+				s.render(r)
+			}
 		}
 	}
 }
 func execute(m message) (response, error) {
+	if m.Action == "autostart" && sessionLogin != nil {
+		if result, ok, err := sessionLogin(m.Value); ok {
+			return result, err
+		}
+	}
 	r, ok, err := remote(m)
 	if ok || err != nil {
 		return r, err
@@ -254,6 +271,6 @@ func execute(m message) (response, error) {
 	if m.Action == "snapshot" {
 		m.Action = "status"
 	}
-	err = c.Handle(m, time.Now())
+	err = handle(c, m, time.Now())
 	return answer(c, err), nil
 }

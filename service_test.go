@@ -69,3 +69,22 @@ func TestCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestAutostartCommand(t *testing.T) {
+	testHome(t)
+	t.Setenv("XDG_CURRENT_DESKTOP", "XFCE")
+	t.Setenv("XDG_SESSION_DESKTOP", "xfce")
+	for _, action := range []string{"status", "on", "on", "off", "off"} {
+		msg, err := parse([]string{"autostart", action})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := execute(msg)
+		if err != nil || r.Error != "" || r.Autostart != (action == "on") {
+			t.Fatal(action, r, err)
+		}
+	}
+	if _, err := parse([]string{"autostart", "other"}); err == nil {
+		t.Fatal("invalid option accepted")
+	}
+}

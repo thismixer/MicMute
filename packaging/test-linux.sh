@@ -24,7 +24,10 @@ echo true > "$XDG_RUNTIME_DIR/muted"
 micmute bind hold Mouse4
 micmute bind toggle Backquote
 if micmute ptt down; then exit 1; fi
-micmute daemon &
+micmute autostart status --json | jq -e '.autostart == false'
+micmute autostart on --json | jq -e '.autostart'
+test -f "$XDG_CONFIG_HOME/autostart/io.micmute.MicMute.desktop"
+micmute background &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 await_state(){
@@ -35,7 +38,10 @@ await_state(){
   micmute status --json
   exit 1
 }
-await_state '.online and .muted and .backend == "x11"'
+await_state '.online and .muted and .autostart and .backend == "x11"'
+micmute autostart off --json | jq -e '.autostart == false'
+test ! -f "$XDG_CONFIG_HOME/autostart/io.micmute.MicMute.desktop"
+await_state '.online and .muted and (.autostart | not)'
 sleep .5
 get_tooltip(){
  gdbus call --session --dest "org.kde.StatusNotifierItem-$pid-1" --object-path /StatusNotifierItem \
@@ -56,7 +62,27 @@ micmute ptt up
 await_state '.muted'
 micmute gui &
 client=$!
-timeout 20 xdotool search --sync --onlyvisible --name MicMute
+window=$(timeout 20 xdotool search --sync --onlyvisible --name MicMute | head -1)
+# The title comes from the same JS render that paints the status in WebKit.
+python3 - "$window" <<'PYTHON'
+import subprocess as sp, sys, time
+def expect(label, command=None):
+    start=time.monotonic()
+    if command:
+        sp.run(command,check=True)
+    while time.monotonic()-start < (3 if command else 20):
+        title=sp.check_output(["xdotool","getwindowname",sys.argv[1]]).decode().strip()
+        if title=="MicMute — "+label:
+            print("WebKit:", label, round((time.monotonic()-start)*1000), "ms",flush=True)
+            return
+        time.sleep(.01)
+    raise RuntimeError(f"Expected {label!r}, got {title!r}")
+expect("Выключен")
+expect("Можно говорить",["xdotool","mousedown","8"])
+expect("Выключен",["xdotool","mouseup","8"])
+expect("Включён",["micmute","toggle"])
+expect("Выключен",["micmute","mute"])
+PYTHON
 kill "$client"
 micmute ptt down
 kill -TERM "$pid"

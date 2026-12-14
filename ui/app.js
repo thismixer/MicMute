@@ -15,6 +15,9 @@ for(const wave of document.querySelectorAll('.wave')){
 function buttons(id,combo,twice){
  const btn=byId(id), holder=btn.querySelector('.combo');
  const active=recording===id;
+ const signature=[combo,active,twice,last.platform].join(':');
+ if(btn.comboSignature===signature)return;
+ btn.comboSignature=signature;
  btn.classList.toggle('recording',active);
  btn.disabled=twice;
  holder.replaceChildren();
@@ -30,11 +33,14 @@ function buttons(id,combo,twice){
 }
 function draw(){
  if(!last)return;
- const {problem,muted,holding,config,platform,online,keyError}=last;
+ const {problem,muted,holding,config,platform,online,keyError,autostart,backend}=last;
  document.querySelector('header').hidden=platform==='linux';
  document.body.dataset.mode=problem?'error':muted?'mute':'live';
  document.body.classList.toggle('held',holding);
  byId('state').textContent=problem?'Вход недоступен':muted?'Микрофон выключен':holding?'Можно говорить':'Микрофон включён';
+ if(platform==='linux'){
+  document.title='MicMute — '+(problem?'Нет входа':muted?'Выключен':holding?'Можно говорить':'Включён');
+ }
  byId('device').textContent=last.name||'Системный микрофон';
  const power=byId('power');
  power.disabled=!!problem;
@@ -44,13 +50,15 @@ function draw(){
  buttons('hold',config.hold,false);
  buttons('toggle',config.double?config.hold:config.toggle,config.double);
  byId('double').setAttribute('aria-checked',String(config.double));
- const panel=byId('panel');
- panel.hidden=last.backend!=='gnome' || online || !!recording;
+ const login=byId('autostart');
+ login.disabled=!!recording;
+ login.setAttribute('aria-checked',String(!!autostart));
+ byId('loginLabel').textContent=backend==='gnome'?'Автозапуск и значок на панели GNOME':'Запускать при входе в систему';
  const help={
   hyprland:'Сохраните вывод micmute bindings hyprland в конфигурацию Hyprland.',
   sway:'Добавьте вывод micmute bindings sway в конфигурацию Sway.',
   manual:'Настройте команды micmute ptt down и micmute ptt up в окружении.',
-  gnome:online?'':'Включите расширение для значка и горячих клавиш.',
+  gnome:online?'Расширение GNOME запускает MicMute при входе. Если его выключить, значок и горячие клавиши отключатся.':'Включите автозапуск, чтобы показать микрофон на панели GNOME и использовать горячие клавиши.',
   portal:[last.boundHold,last.boundToggle].filter(Boolean).join(' · ')
  };
  const warning=notice||problem||keyError;
@@ -69,7 +77,7 @@ function warn(text){
 window.receive=data=>{
  last=data;
  if(data.error)warn(data.error);
- draw();
+ else draw();
 };
 function cancel(){
  if(!recording)return;
@@ -89,7 +97,11 @@ for(const id of ['hold','toggle']){
   draw();
  };
 }
-byId('panel').onclick=()=>{notice='';send('enablePanel')};
+byId('autostart').onclick=()=>{
+ if(!last||recording)return;
+ notice='';
+ send('autostart','',last.autostart?'off':'on');
+};
 byId('reset').onclick=()=>{cancel();notice='';send('reset')};
 byId('power').onclick=()=>{cancel();send('toggle')};
 byId('double').onclick=()=>{cancel();notice='';send('double','',last.config.double?'off':'on')};
@@ -99,7 +111,7 @@ window.addEventListener('keydown',e=>{
  e.preventDefault();
  e.stopPropagation();
  if(e.repeat)return;
- const code=e.code;
+ const code=e.code||'';
  if(code==='Escape'){cancel();return}
  if(/^(Shift|Control|Alt|Meta|OS|Fn)/.test(code))return;
  let key=(code==='Backquote'||(!code && /^[ёЁ`]$/.test(e.key)))?'Backquote':code.replace(/^(Key|Digit|Arrow)/,'');

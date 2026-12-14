@@ -17,6 +17,7 @@ cask "micmute" do
   zap trash: [
     "~/Library/Application Support/MicMute",
     "~/Library/Caches/MicMute",
+    "~/Library/LaunchAgents/io.micmute.desktop.plist",
     "~/Library/Preferences/io.micmute.desktop.plist",
   ]
 end
