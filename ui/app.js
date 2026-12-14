@@ -86,7 +86,7 @@ function draw(){
   const n=key.match(/Mouse([45])$/)?.[1];
   return n&&!last.mouseMap?.includes(n);
  });
- if(backend==='gnome'&&online&&needsMap)help.gnome='Если боковая кнопка не работает поверх других окон, выполните micmute mouse-map. Подробности в micmute help.';
+ if(backend==='gnome'&&online&&needsMap)help.gnome='Для работы поверх других окон нужно системное правило. Посмотреть его можно командой micmute mouse-map.';
  const warning=notice||problem||keyError||(!online && backend==='gnome' && help.gnome);
  const hint=byId('hint');
  hint.classList.toggle('alert',!!warning && !recording);

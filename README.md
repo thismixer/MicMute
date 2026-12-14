@@ -28,6 +28,7 @@ micmute gui
 | `micmute devices` | Показать входы и их ID |
 | `micmute device ID` | Выбрать вход. Для системного укажите `default` |
 | `micmute doctor` | Проверить горячие клавиши и состояние входа |
+| `micmute mouse-map` | Посмотреть варианты настройки мыши для GNOME Wayland |
 | `micmute mute` | Выключить микрофон |
 | `micmute unmute` | Включить микрофон |
 | `micmute toggle` | Переключить микрофон |

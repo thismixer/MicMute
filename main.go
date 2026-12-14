@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const version = "0.4.0"
+const version = "0.4.1"
 
 var platformCommand func([]string) (bool, error)
 
@@ -47,7 +47,8 @@ func printHelp() {
   --json доступен для команд состояния и настроек.`)
 	if runtime.GOOS == "linux" {
 		fmt.Println(`
-  micmute mouse-map [eventN]    Правило для боковых кнопок в GNOME
+  micmute mouse-map [eventN]    Посмотреть правило для боковых кнопок GNOME
+  micmute mouse-map install [eventN]  Установить и проверить правило
   micmute enable-panel          Включить индикатор GNOME
   micmute daemon                Фоновая служба и значок в трее
   micmute ptt down|up|toggle    Нажатие и отпускание для композитора
@@ -55,12 +56,11 @@ func printHelp() {
   micmute waybar                Состояние микрофона для Waybar
 
   GNOME Wayland может отдавать боковые кнопки активному окну.
-  При необходимости назначьте Mouse4 или Mouse5 и выполните
-    micmute mouse-map > micmute.hwdb
-  Проверьте файл. Установка меняет действие этих кнопок на F13/F14
-  у всех мышей той же модели даже при закрытом MicMute.
-    sudo install -Dm644 micmute.hwdb /etc/udev/hwdb.d/90-micmute.hwdb
-    sudo systemd-hwdb update
+  Назначьте Mouse4 или Mouse5. Команда micmute mouse-map покажет
+  правило. Оно заменяет назначенные кнопки на F13/F14 у всех мышей
+  той же модели даже при закрытом MicMute. Для установки с sudo
+  и проверки базы выполните от обычного пользователя
+    micmute mouse-map install
   Перезагрузитесь. Для отмены уберите файл 90-micmute.hwdb из
   /etc/udev/hwdb.d, повторите sudo systemd-hwdb update и перезагрузитесь.`)
 	}
@@ -245,7 +245,7 @@ func printDoctor(r response) {
 	if backend == "gnome" {
 		for _, n := range []string{"4", "5"} {
 			if (strings.HasSuffix(r.Config.Hold, "Mouse"+n) || (!r.Config.Double && strings.HasSuffix(r.Config.Toggle, "Mouse"+n))) && !strings.Contains(r.MouseMap, n) {
-				fmt.Printf("  Mouse%s · если клик пропадает в других окнах, см. micmute help (mouse-map)\n", n)
+				fmt.Printf("  Mouse%s · нет активного правила для других окон. Проверка — micmute mouse-map\n", n)
 			}
 		}
 	}

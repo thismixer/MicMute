@@ -16,12 +16,12 @@ func TestPipeWire(t *testing.T) {
 		case "get-default-source":
 			return "usb.input", nil
 		case "-f json list sources":
-			return `[{"name":"monitor","mute":false},{"name":"usb.input","description":"USB Mic","mute":true}]`, nil
+			return `[{"name":"monitor","mute":false},{"name":"usb.input","description":"USB Mic","mute":true,"properties":{"api.alsa.pcm.card":"2","device.id":"65"}}]`, nil
 		}
 		return "", nil
 	}}
 	d, _, err := p.Read("")
-	if err != nil || !d.Muted || d.Name != "USB Mic" {
+	if err != nil || !d.Muted || d.Name != "USB Mic" || d.Card != "2" {
 		t.Fatal(d, err)
 	}
 	if err = p.Set(d.ID, false); err != nil || commands[2] != "set-source-mute usb.input 0" {
@@ -64,5 +64,24 @@ func TestPulseSelectionAndReadback(t *testing.T) {
 	}
 	if err = p.Set("usb", false); err == nil {
 		t.Fatal("ignored write reported as success")
+	}
+}
+
+func TestALSACard(t *testing.T) {
+	for _, test := range []struct {
+		props map[string]any
+		want  string
+	}{
+		{map[string]any{"api.alsa.pcm.card": float64(0)}, "0"},
+		{map[string]any{"api.alsa.card": "1", "alsa.card": float64(1)}, "1"},
+		{map[string]any{"api.alsa.card": nil, "alsa.card": "2"}, "2"},
+		{map[string]any{"api.alsa.card": "invalid", "api.alsa.pcm.card": "3"}, "3"},
+		{map[string]any{"api.alsa.pcm.card": "1", "alsa.card": "0"}, ""},
+		{map[string]any{"device.id": "2"}, ""},
+		{map[string]any{"api.alsa.pcm.card": "-1"}, ""},
+	} {
+		if got := alsaCard(test.props); got != test.want {
+			t.Errorf("%v: got %q, want %q", test.props, got, test.want)
+		}
 	}
 }

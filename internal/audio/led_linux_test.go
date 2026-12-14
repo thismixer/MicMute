@@ -41,15 +41,60 @@ func TestUSBIndicator(t *testing.T) {
 			t.Fatal(id, b, e)
 		}
 	}
-	usbIndicator(root, "2", true, false)
+	if status := usbIndicator(root, "2", true, false); !strings.Contains(status, "USB 1234:abcd") {
+		t.Fatal(status)
+	}
 	check("usb1", "0")
+	if status := usbIndicator(root, "", true, true); !strings.Contains(status, "звуковую карту") {
+		t.Fatal(status)
+	}
+	if status := usbIndicator(root, "3", true, true); !strings.Contains(status, "USB-устройство") {
+		t.Fatal(status)
+	}
 	write("usb1/led/trigger", "none [audio-micmute]")
 	usbIndicator(root, "2", true, true)
 	check("usb1", "0")
 	write("usb1/led/trigger", "[none] audio-micmute")
-	usbIndicator(root, "2", true, true)
+	if status := usbIndicator(root, "2", true, true); !strings.Contains(status, "подтвердил яркость") {
+		t.Fatal(status)
+	}
 	check("usb1", "1")
 	check("usb2", "0")
 	usbIndicator(root, "2", false, true)
 	check("usb1", "0")
+	write("usb1/led/multi_index", "green blue red\n")
+	write("usb1/led/multi_intensity", "1 0 0\n")
+	write("usb1/led/max_brightness", "255")
+	usbIndicator(root, "2", true, false)
+	check("usb1", "0")
+	if status := usbIndicator(root, "2", true, true); !strings.Contains(status, "красный") {
+		t.Fatal(status)
+	}
+	check("usb1", "255")
+	checkColors := func(want string) {
+		t.Helper()
+		b, e := os.ReadFile(filepath.Join(root, "usb1/led/multi_intensity"))
+		if e != nil || strings.TrimSpace(string(b)) != want {
+			t.Fatal(string(b), e)
+		}
+	}
+	checkColors("0 0 255")
+	write("usb1/led/brightness", "80")
+	write("usb1/led/multi_max_intensity", "128 255 16")
+	if status := usbIndicator(root, "2", false, true); !strings.Contains(status, "зелёный") {
+		t.Fatal(status)
+	}
+	checkColors("128 0 0")
+	check("usb1", "80")
+	write("usb1/led/multi_index", "white blue red")
+	usbIndicator(root, "2", true, true)
+	checkColors("128 0 0")
+	check("usb2", "0")
+	if e := os.Remove(filepath.Join(root, "class/leds/usb1::micmute")); e != nil {
+		t.Fatal(e)
+	}
+	if status := usbIndicator(root, "2", true, true); !strings.Contains(status, "USB 1234:abcd · Linux не предоставил") {
+		t.Fatal(status)
+	}
+	check("usb2", "0")
 }

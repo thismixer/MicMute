@@ -106,7 +106,7 @@ function createNative(win, send) {
         if (!issue && !recording && backend === 'gnome' && [config.hold, config.double ? '' : config.toggle].some(key => {
             const n = key.match(/Mouse([45])$/)?.[1];
             return n && !data.mouseMap?.includes(n);
-        })) hint.label = 'Если боковая кнопка не работает в других окнах, выполните micmute mouse-map. Подробности в micmute help.';
+        })) hint.label = 'Для работы поверх других окон нужно системное правило. Посмотреть его можно командой micmute mouse-map.';
         if (issue && !recording) hint.add_css_class('warning');
         else hint.remove_css_class('warning');
         drawing = false;

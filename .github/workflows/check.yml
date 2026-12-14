@@ -81,7 +81,7 @@ jobs:
           cache: false
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils apparmor bubblewrap dbus-x11 xvfb xauth xdotool jq gjs gir1.2-gtk-4.0 gir1.2-webkit-6.0
+          sudo apt-get install -y --no-install-recommends udev pulseaudio pulseaudio-utils apparmor bubblewrap dbus-x11 xvfb xauth xdotool jq gjs gir1.2-gtk-4.0 gir1.2-webkit-6.0
       - run: |
           go vet ./...
           dbus-run-session -- xvfb-run -a env MICMUTE_TEST_XVFB=1 MICMUTE_TEST_DBUS=1 go test -race -v ./...

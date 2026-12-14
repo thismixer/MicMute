@@ -90,4 +90,15 @@ assert.match(ext._icon.icon_name,/warning/);
 click(1,1);
 assert.equal(menus,2);
 ext.disable();assert.equal(sandbox.global.stage.mouse,null);assert.equal(keys.size,0);
+// A fresh login with the user's Mouse5 double-tap setting must register
+// F14 without visiting settings first. One press/release per tap.
+ext.enable();
+ext._update({config:{hold:'Mouse5',double:true,toggle:'Ctrl+Alt+M'},mouseMap:'5'});
+assert.deepEqual([...keys.values()],['0xc0']);
+const [mouse5]=keys.keys();
+press(null,mouse5);release(null,mouse5);
+press(null,mouse5);release(null,mouse5);
+assert.deepEqual(actions.slice(-4),['down','up','down','up']);
+ext.disable();
+assert.equal(keys.size,0);
 console.log('GNOME Shell adapter: press, release, modifiers, toggle, recording, conflict, panel and disable OK');

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -80,12 +81,7 @@ func (p Pulse) Read(preferred string) (engine.Device, []engine.Input, error) {
 		if d.Name == preferred || (preferred == "" && d.Name == name) {
 			if d.Mute != nil {
 				current = engine.Device{ID: d.Name, Name: d.Description, Muted: *d.Mute, Instance: string(d.Index)}
-				for _, key := range []string{"api.alsa.card", "alsa.card"} {
-					if v, ok := d.Properties[key]; ok {
-						current.Card = fmt.Sprint(v)
-						break
-					}
-				}
+				current.Card = alsaCard(d.Properties)
 			}
 		}
 	}
@@ -99,6 +95,29 @@ func (p Pulse) Read(preferred string) (engine.Device, []engine.Input, error) {
 		return current, inputs, defaultErr
 	}
 	return current, inputs, errors.New("выберите микрофон в MicMute или настройках звука")
+}
+
+// PipeWire may expose the card index only on the PCM node. An object ID
+// (device.id) is unrelated to the ALSA index and must never select a LED.
+func alsaCard(props map[string]any) string {
+	var card string
+	for _, key := range []string{"api.alsa.pcm.card", "api.alsa.card", "alsa.card"} {
+		value, ok := props[key]
+		if !ok {
+			continue
+		}
+		index, err := strconv.ParseUint(fmt.Sprint(value), 10, 16)
+		if err != nil {
+			continue
+		}
+		id := strconv.FormatUint(index, 10)
+		// Avoid controlling the wrong LED if the server reports conflicting indices.
+		if card != "" && card != id {
+			return ""
+		}
+		card = id
+	}
+	return card
 }
 
 func (p Pulse) Set(id string, muted bool) error {
