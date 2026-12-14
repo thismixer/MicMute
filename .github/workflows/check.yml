@@ -24,7 +24,7 @@ jobs:
       - run: make test macos
       - run: |
           codesign --verify --deep --strict build/MicMute.app
-          lipo -verify_arch x86_64 arm64 build/MicMute.app/Contents/MacOS/micmute
+          lipo build/MicMute.app/Contents/MacOS/micmute -verify_arch x86_64 arm64
           build/MicMute.app/Contents/MacOS/micmute version
   arch:
     runs-on: ubuntu-latest
