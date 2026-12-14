@@ -24,7 +24,9 @@ app.connect('activate', () => {
         win.present();
         return;
     }
-    const StdIn = Gio.UnixInputStream ?? imports.gi.GioUnix.InputStream;
+    let StdIn;
+    try { StdIn = imports.gi.GioUnix.InputStream; }
+    catch (_) { StdIn = Gio.UnixInputStream; }
     input = new Gio.DataInputStream({base_stream: new StdIn({fd: 0, close_fd: false})});
     win = new Gtk.ApplicationWindow({
         application: app, title: 'MicMute', default_width: 510, default_height: 624,
@@ -59,7 +61,15 @@ app.connect('activate', () => {
     });
     win.add_controller(mouse);
     bridge.register_script_message_handler('micmute', null);
+    let previousCrash;
     web.connect('web-process-terminated', () => {
+        const now = GLib.get_monotonic_time();
+        if (previousCrash && now - previousCrash < 10000000) {
+            printerr('MicMute: WebKit не смог восстановить окно. Проверьте обновления WebKitGTK и bubblewrap.');
+            app.quit();
+            return;
+        }
+        previousCrash = now;
         recording = false;
         print('{"action":"cancel"}');
         print('{"action":"load"}');
