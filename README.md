@@ -27,6 +27,8 @@ brew install --cask thismixer/tap/micmute
 open -a MicMute
 ```
 
+Если Homebrew просит подтверждение доверия, сначала просмотрите [описание cask](https://github.com/thismixer/homebrew-tap/blob/main/Casks/micmute.rb). При желании можно разрешить только этот пакет командой `brew trust --cask thismixer/tap/micmute` и повторить установку.
+
 Cask из [thismixer/homebrew-tap](https://github.com/thismixer/homebrew-tap) устанавливает приложение и добавляет команду `micmute` в PATH. Сборка имеет подпись ad hoc без нотариального заверения Apple. Если система блокирует установку готовой сборки, выполните `make macos` в каталоге исходников и откройте `build/MicMute.app`.
 
 ### Arch Linux через pacman
